@@ -46,16 +46,7 @@ export default function WorkspaceSidebar({
 
         <div>
           <h2>Mortgage AI</h2>
-          <span>Post-Closing Audit</span>
         </div>
-
-        <button
-          className="sidebar-collapse"
-          aria-label="Close sidebar"
-          type="button"
-        >
-          <PanelLeftClose size={18} />
-        </button>
       </div>
 
       <button
@@ -101,8 +92,8 @@ export default function WorkspaceSidebar({
                 key={conversation.id}
                 type="button"
                 className={`sidebar-link recent-chat-item ${activeConversationId === conversation.id
-                    ? "active"
-                    : ""
+                  ? "active"
+                  : ""
                   }`}
                 onClick={() => openConversation(conversation.id)}
                 title={conversation.title}

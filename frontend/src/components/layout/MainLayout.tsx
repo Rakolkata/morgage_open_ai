@@ -81,7 +81,6 @@ export default function MainLayout() {
 
           <div className="topbar-title">
             <span>MORTGAGE OPERATIONS</span>
-            <h3>Post-Closing Audit Workspace</h3>
           </div>
 
           <div className="status">
@@ -257,11 +256,10 @@ export default function MainLayout() {
                       <div className="flex items-center gap-2">
                         {auditResult.verdict && (
                           <span
-                            className={`audit-verdict-pill ${
-                              auditResult.verdict.toUpperCase().includes("PASS")
-                                ? "passed"
-                                : "flagged"
-                            }`}
+                            className={`audit-verdict-pill ${auditResult.verdict.toUpperCase().includes("PASS")
+                              ? "passed"
+                              : "flagged"
+                              }`}
                           >
                             {auditResult.verdict}
                           </span>
@@ -539,78 +537,6 @@ export default function MainLayout() {
               )}
             </div>
           </section>
-
-          <aside className="workspace-details-panel">
-            <div className="details-heading">
-              <span>DOCUMENT OVERVIEW</span>
-              <h2>Document Details</h2>
-            </div>
-
-            <div className="current-document-card">
-              <div className="current-document-icon">
-                <FileText size={22} />
-              </div>
-
-              <div className="current-document-content">
-                <span className="details-label">CURRENT DOCUMENT</span>
-                <strong>{documentName}</strong>
-                <p>
-                  {pageCount !== null ? `${pageCount} pages` : "-- pages"}
-                </p>
-              </div>
-            </div>
-
-            <div className="details-section">
-              <h3>Processing Status</h3>
-
-              <StatusRow
-                icon={<Upload size={17} />}
-                label="Document Upload"
-                status={currentDocument ? "Completed" : "Pending"}
-              />
-
-              <StatusRow
-                icon={<Table2 size={17} />}
-                label="Data Extraction"
-                status={
-                  extractedFields.length > 0
-                    ? "Completed"
-                    : "Pending"
-                }
-              />
-
-              <StatusRow
-                icon={<ClipboardCheck size={17} />}
-                label="Audit Review"
-                status={auditResult ? "Completed" : "Pending"}
-              />
-
-              <StatusRow
-                icon={<Download size={17} />}
-                label="Report Export"
-                status={auditResult?.download_url ? "Completed" : "Pending"}
-              />
-            </div>
-
-            <div className="details-section">
-              <div className="document-security">
-                <ShieldCheck size={21} className="security-icon" />
-
-                <div>
-                  <strong>Document Workspace</strong>
-                  <p>
-                    Verify extracted data and audit findings against
-                    original source documents.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="details-footer">
-              <Clock3 size={15} />
-              Local document processing workspace
-            </div>
-          </aside>
         </div>
       </section>
     </main>
@@ -631,9 +557,8 @@ function StatusRow({
       {icon}
       <span>{label}</span>
       <span
-        className={`status-badge ${
-          status === "Completed" ? "completed" : ""
-        }`}
+        className={`status-badge ${status === "Completed" ? "completed" : ""
+          }`}
       >
         {status}
       </span>
