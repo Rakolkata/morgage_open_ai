@@ -24,6 +24,7 @@ interface ChatApiResponse {
   answer?: string;
   response?: string;
   message?: string;
+  conversation_id?: string | null;
   agent_name?: string | null;
   agent_output?: Record<string, unknown> | null;
   extraction_plan?: Record<string, unknown> | null;
@@ -133,6 +134,9 @@ export default function useChat() {
     refreshExtractedData,
     extractedFields,
     setAuditResult,
+    activeConversationId,
+    setActiveConversationId,
+    refreshConversations,
   } = useChatContext();
 
   const sendMessage = async (message: string): Promise<void> => {
@@ -312,8 +316,13 @@ export default function useChat() {
         documentId,
         history,
         normalizedAgent,
-        extraData
+        extraData,
+        activeConversationId
       )) as ChatApiResponse;
+
+      if (response.conversation_id && response.conversation_id !== activeConversationId) {
+        setActiveConversationId(response.conversation_id);
+      }
 
       console.log(`${normalizedAgent.toUpperCase()} RESPONSE:`, response);
 
@@ -459,8 +468,17 @@ export default function useChat() {
             extractorPayload,
             documentId,
             history,
-            "data_extractor"
+            "data_extractor",
+            undefined,
+            response.conversation_id || activeConversationId
           )) as ChatApiResponse;
+
+          if (
+            extractorResponse.conversation_id &&
+            extractorResponse.conversation_id !== activeConversationId
+          ) {
+            setActiveConversationId(extractorResponse.conversation_id);
+          }
 
           console.log("DATA EXTRACTOR RESPONSE:", extractorResponse);
 
@@ -525,6 +543,7 @@ export default function useChat() {
       ]);
     } finally {
       setLoading(false);
+      void refreshConversations();
     }
   };
 

@@ -13,6 +13,7 @@ import {
 import {
   getConversations,
   saveConversation,
+  DEFAULT_SESSION_ID,
 } from "../services/historyService";
 
 // -----------------------------
@@ -120,7 +121,9 @@ interface ChatContextType {
 
   conversations: Conversation[];
   activeConversationId: string | null;
+  setActiveConversationId: React.Dispatch<React.SetStateAction<string | null>>;
   openConversation: (id: string) => void;
+  refreshConversations: () => Promise<void>;
 }
 
 interface ChatProviderProps {
@@ -320,17 +323,16 @@ export function ChatProvider({
   };
 
   // -----------------------------
-  // Load saved conversations
+  // Load saved conversations from database
   // -----------------------------
 
-  useEffect(() => {
+  const refreshConversations = useCallback(async (): Promise<void> => {
     try {
-      const savedConversations =
-        getConversations() || [];
+      const dbConversations = await getConversations(DEFAULT_SESSION_ID);
 
       const normalizedConversations: Conversation[] =
-        savedConversations.map(
-          (conversation: Conversation) => ({
+        dbConversations.map(
+          (conversation: any) => ({
             ...conversation,
             document: normalizeDocument(
               conversation.document
@@ -340,59 +342,65 @@ export function ChatProvider({
         );
 
       setConversations(normalizedConversations);
-
-      if (normalizedConversations.length > 0) {
-        const latest = [...normalizedConversations].sort(
-          (a, b) =>
-            new Date(
-              b.updatedAt || b.createdAt || 0
-            ).getTime() -
-            new Date(
-              a.updatedAt || a.createdAt || 0
-            ).getTime()
-        )[0];
-
-        setActiveConversationId(latest.id);
-        setMessages(latest.messages || []);
-
-        setCurrentDocumentState(
-          normalizeDocument(latest.document)
-        );
-      }
     } catch (error) {
-      console.error("Failed to load chat history:", error);
-    } finally {
-      setHistoryLoaded(true);
+      console.error("Failed to refresh chat history from database:", error);
     }
   }, []);
 
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadInitialConversations() {
+      try {
+        const dbConversations = await getConversations(DEFAULT_SESSION_ID);
+
+        if (!isMounted) return;
+
+        const normalizedConversations: Conversation[] =
+          dbConversations.map(
+            (conversation: any) => ({
+              ...conversation,
+              document: normalizeDocument(
+                conversation.document
+              ),
+              messages: conversation.messages || [],
+            })
+          );
+
+        setConversations(normalizedConversations);
+
+        if (normalizedConversations.length > 0) {
+          const latest = normalizedConversations[0];
+
+          setActiveConversationId(latest.id);
+          setMessages(latest.messages || []);
+
+          setCurrentDocumentState(
+            normalizeDocument(latest.document)
+          );
+        }
+      } catch (error) {
+        console.error("Failed to load chat history from database:", error);
+      } finally {
+        if (isMounted) {
+          setHistoryLoaded(true);
+        }
+      }
+    }
+
+    void loadInitialConversations();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   // -----------------------------
-  // Save active conversation
+  // Sync active conversation state in memory
   // -----------------------------
 
   useEffect(() => {
-    if (!historyLoaded || messages.length === 0) {
-      return;
-    }
-
-    const id =
-      activeConversationId ||
-      (typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `chat-${Date.now()}`);
-
-    const existingConversation = conversations.find(
-      (conversation) => conversation.id === id
-    );
-
-    // Only update and put first if there are actual new or changed messages
-    const hasNewOrChangedMessages =
-      !existingConversation ||
-      messages.length !== (existingConversation.messages?.length ?? 0) ||
-      messages[messages.length - 1]?.content !==
-        existingConversation.messages?.[existingConversation.messages.length - 1]?.content;
-
-    if (!hasNewOrChangedMessages) {
+    if (!historyLoaded || messages.length === 0 || !activeConversationId) {
       return;
     }
 
@@ -403,33 +411,33 @@ export function ChatProvider({
     const normalizedDocument =
       normalizeDocument(currentDocument);
 
-    const conversation: Conversation = {
-      id,
-      title: firstUserMessage
+    setConversations((previous) => {
+      const existing = previous.find(
+        (c) => c.id === activeConversationId
+      );
+
+      const title = firstUserMessage
         ? firstUserMessage.content.slice(0, 55)
-        : existingConversation?.title || "New chat",
-      messages,
-      document: normalizedDocument,
-      createdAt:
-        existingConversation?.createdAt ||
-        new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
+        : existing?.title ||
+          (currentDocument?.filename
+            ? String(currentDocument.filename)
+            : "Mortgage Conversation");
 
-    if (!activeConversationId) {
-      setActiveConversationId(id);
-    }
+      const updated: Conversation = {
+        id: activeConversationId,
+        title,
+        messages,
+        document: normalizedDocument,
+        createdAt:
+          existing?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
 
-    setConversations((previous) => [
-      conversation,
-      ...previous.filter((item) => item.id !== id),
-    ]);
-
-    try {
-      saveConversation(conversation);
-    } catch (error) {
-      console.error("Failed to save conversation:", error);
-    }
+      return [
+        updated,
+        ...previous.filter((item) => item.id !== activeConversationId),
+      ];
+    });
   }, [
     messages,
     currentDocument,
@@ -519,7 +527,9 @@ export function ChatProvider({
 
     conversations,
     activeConversationId,
+    setActiveConversationId,
     openConversation,
+    refreshConversations,
   };
 
   return (

@@ -157,6 +157,7 @@ export async function POST(request: NextRequest) {
 
     const documentId = body.document_id;
     const conversationId = body.conversation_id ?? null;
+    const sessionId = body.session_id || "default-session";
 
     const selectedAgent = String(
       body.agent ?? "orchestrator"
@@ -315,9 +316,10 @@ export async function POST(request: NextRequest) {
         orchestratorResponse.answer ??
         JSON.stringify(orchestratorOutput, null, 2);
 
-      await logChatInteraction({
+      const logRes = await logChatInteraction({
         documentId: String(documentId),
         conversationId,
+        sessionId,
         agent: "Orchestrator Agent",
         message: userMessage,
         response: orchestratorAnswer,
@@ -337,7 +339,7 @@ export async function POST(request: NextRequest) {
           document.filename,
         status: orchestratorResponse.status ?? "success",
         document_id: documentId,
-        conversation_id: conversationId,
+        conversation_id: logRes.conversationId || conversationId,
         selected_agent: "orchestrator",
       });
     }
@@ -541,9 +543,10 @@ export async function POST(request: NextRequest) {
         2
       );
 
-      await logChatInteraction({
+      const logRes = await logChatInteraction({
         documentId: String(documentId),
         conversationId,
+        sessionId,
         agent: "Data Extractor Agent",
         message: userMessage,
         response: extractorAnswer,
@@ -587,7 +590,7 @@ export async function POST(request: NextRequest) {
 
         document_id: documentId,
 
-        conversation_id: conversationId,
+        conversation_id: logRes.conversationId || conversationId,
 
         selected_agent: "data_extractor",
       });
@@ -665,9 +668,10 @@ export async function POST(request: NextRequest) {
         auditorResponse.answer ??
         JSON.stringify(auditorOutput, null, 2);
 
-      await logChatInteraction({
+      const logRes = await logChatInteraction({
         documentId: String(documentId),
         conversationId,
+        sessionId,
         agent: "Auditor Agent",
         message: userMessage,
         response: auditorAnswer,
@@ -699,7 +703,7 @@ export async function POST(request: NextRequest) {
           auditorOutput?.available_downloads ??
           {},
         document_id: documentId,
-        conversation_id: conversationId,
+        conversation_id: logRes.conversationId || conversationId,
         selected_agent: "auditor",
       });
     }

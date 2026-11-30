@@ -3,6 +3,8 @@
 export interface HistoryMessage {
   role: string;
   content: string;
+  agent?: string;
+  timestamp?: string;
   [key: string]: unknown;
 }
 
@@ -13,93 +15,108 @@ export interface HistoryConversation {
   document: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
+  session_id?: string;
+  document_id?: string;
 }
 
-const STORAGE_KEY = "mortgage_chat_history";
+export const DEFAULT_SESSION_ID = "default-session";
 
-// Retrieve conversations from local storage.
-export function getConversations(): HistoryConversation[] {
-  if (typeof window === "undefined") {
-    return [];
-  }
-
+/**
+ * Retrieve conversations from the PostgreSQL database for the shared session.
+ * Replaces localStorage so that all browsers see the same shared chat state.
+ */
+export async function getConversations(
+  sessionId: string = DEFAULT_SESSION_ID
+): Promise<HistoryConversation[]> {
   try {
-    const storedData = localStorage.getItem(STORAGE_KEY);
+    const response = await fetch(
+      `/api/conversations?session_id=${encodeURIComponent(sessionId)}`,
+      {
+        method: "GET",
+        cache: "no-store",
+      }
+    );
 
-    if (!storedData) {
+    if (!response.ok) {
+      console.error(
+        `Failed to fetch conversations from database (Status ${response.status})`
+      );
       return [];
     }
 
-    const parsedData: unknown = JSON.parse(storedData);
+    const data = await response.json();
 
-    return Array.isArray(parsedData) ? parsedData : [];
+    if (data.success && Array.isArray(data.conversations)) {
+      return data.conversations;
+    }
+
+    return [];
   } catch (error) {
-    console.error("Error retrieving conversations:", error);
+    console.error("Error retrieving conversations from database:", error);
     return [];
   }
 }
 
-// Save or update a conversation.
-export function saveConversation(
-  conversation: HistoryConversation
-): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-
+/**
+ * Persist or register conversation in database.
+ */
+export async function saveConversation(
+  conversation: HistoryConversation,
+  sessionId: string = DEFAULT_SESSION_ID
+): Promise<void> {
   try {
-    const conversations = getConversations();
+    const docId =
+      (conversation.document?.id as string) ||
+      (conversation.document?.document_id as string) ||
+      conversation.document_id;
 
-    const existingIndex = conversations.findIndex(
-      (item) => item.id === conversation.id
-    );
-
-    if (existingIndex !== -1) {
-      conversations[existingIndex] = conversation;
-    } else {
-      conversations.unshift(conversation);
+    if (!docId) {
+      return;
     }
 
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify(conversations)
-    );
+    await fetch("/api/conversations", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        id: conversation.id,
+        document_id: docId,
+        session_id: sessionId,
+      }),
+    });
   } catch (error) {
-    console.error("Error saving conversation:", error);
+    console.error("Error saving conversation in database:", error);
   }
 }
 
-// Delete a conversation.
-export function deleteConversation(id: string): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-
+/**
+ * Delete a specific conversation by ID from database.
+ */
+export async function deleteConversation(id: string): Promise<void> {
   try {
-    const conversations = getConversations();
-
-    const updatedConversations = conversations.filter(
-      (conversation) => conversation.id !== id
-    );
-
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify(updatedConversations)
-    );
+    await fetch(`/api/conversations/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
   } catch (error) {
-    console.error("Error deleting conversation:", error);
+    console.error("Error deleting conversation from database:", error);
   }
 }
 
-// Delete all conversations.
-export function clearConversationHistory(): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-
+/**
+ * Delete all conversations for the session from database.
+ */
+export async function clearConversationHistory(
+  sessionId: string = DEFAULT_SESSION_ID
+): Promise<void> {
   try {
-    localStorage.removeItem(STORAGE_KEY);
+    await fetch(
+      `/api/conversations?session_id=${encodeURIComponent(sessionId)}`,
+      {
+        method: "DELETE",
+      }
+    );
   } catch (error) {
-    console.error("Error clearing conversation history:", error);
+    console.error("Error clearing conversation history in database:", error);
   }
 }
