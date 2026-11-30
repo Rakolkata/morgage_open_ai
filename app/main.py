@@ -313,7 +313,8 @@ async def chat(
                 else (extra_form.get("document_content") or extra_form.get("document") or prompt)
             )
 
-            base_url = str(request.base_url).rstrip("/")
+            # Generate frontend-accessible relative URLs (/api/v1/download/{filename})
+            base_url = ""
 
             result = await agent_instance.audit(
                 extracted_data=extracted_data_obj,

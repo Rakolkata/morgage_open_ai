@@ -47,7 +47,7 @@ Return structured output adhering strictly to the AuditResult schema.
         document_content: str | None = None,
         prompt: str = "",
         file_name: str | None = None,
-        base_url: str = "http://127.0.0.1:8000"
+        base_url: str = ""
     ) -> AuditResult:
 
         parts = [

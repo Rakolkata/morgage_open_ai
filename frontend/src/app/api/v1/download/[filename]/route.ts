@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import fs from "fs/promises";
+import path from "path";
+import { getExportsDir } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -10,49 +13,109 @@ interface RouteContext {
   params: Promise<{ filename: string }>;
 }
 
+const MIME_TYPES: Record<string, string> = {
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".json": "application/json",
+  ".xml": "application/xml",
+  ".csv": "text/csv; charset=utf-8",
+};
+
 export async function GET(
   _request: NextRequest,
   { params }: RouteContext
 ) {
   try {
     const { filename } = await params;
-    const safeName = decodeURIComponent(filename);
+    const decodedName = decodeURIComponent(filename);
+    const safeName = path.basename(decodedName);
 
-    const fastApiUrl = `${FASTAPI_URL}/api/v1/download/${encodeURIComponent(safeName)}`;
+    const exportsDir = getExportsDir();
+    const localFilePath = path.join(exportsDir, safeName);
 
-    const response = await fetch(fastApiUrl, {
-      method: "GET",
-      cache: "no-store",
-    });
+    // 1. Check if the export file exists directly in frontend/exports
+    let fileBuffer: Buffer | null = null;
+    let fileSize: number = 0;
 
-    if (!response.ok) {
+    try {
+      const stat = await fs.stat(localFilePath);
+      if (stat.isFile()) {
+        fileBuffer = await fs.readFile(localFilePath);
+        fileSize = stat.size;
+      }
+    } catch {
+      // Local file not found, fall back to FastAPI proxy
+    }
+
+    // 2. If not found locally, attempt to fetch from Python FastAPI and cache in frontend/exports
+    if (!fileBuffer) {
+      try {
+        let fastApiUrl = `${FASTAPI_URL}/api/v1/download/${encodeURIComponent(safeName)}`;
+        let response: Response;
+
+        try {
+          response = await fetch(fastApiUrl, {
+            method: "GET",
+            cache: "no-store",
+          });
+        } catch (fetchErr: any) {
+          if (
+            fastApiUrl.startsWith("https://") &&
+            (fetchErr?.cause?.code === "ERR_SSL_WRONG_VERSION_NUMBER" ||
+              String(fetchErr?.cause?.message || fetchErr?.message).includes("wrong version number"))
+          ) {
+            fastApiUrl = fastApiUrl.replace("https://", "http://");
+            response = await fetch(fastApiUrl, {
+              method: "GET",
+              cache: "no-store",
+            });
+          } else {
+            throw fetchErr;
+          }
+        }
+
+        if (response.ok) {
+          const arrayBuf = await response.arrayBuffer();
+          fileBuffer = Buffer.from(arrayBuf);
+          fileSize = fileBuffer.length;
+
+          // Save copy to frontend/exports
+          try {
+            await fs.mkdir(exportsDir, { recursive: true });
+            await fs.writeFile(localFilePath, fileBuffer);
+          } catch (writeErr) {
+            console.warn("Could not cache export file locally:", writeErr);
+          }
+        }
+      } catch (proxyErr) {
+        console.warn("Could not retrieve export from FastAPI fallback:", proxyErr);
+      }
+    }
+
+    if (!fileBuffer) {
       return NextResponse.json(
-        { error: `Download failed: ${response.statusText}` },
-        { status: response.status }
+        { success: false, error: `Export file '${safeName}' not found.` },
+        { status: 404 }
       );
     }
 
-    const contentType =
-      response.headers.get("content-type") || "application/octet-stream";
-    const contentDisposition =
-      response.headers.get("content-disposition") ||
-      `attachment; filename="${safeName}"`;
+    const ext = path.extname(safeName).toLowerCase();
+    const contentType = MIME_TYPES[ext] || "application/octet-stream";
 
     const headers = new Headers();
     headers.set("Content-Type", contentType);
-    headers.set("Content-Disposition", contentDisposition);
+    headers.set(
+      "Content-Disposition",
+      `attachment; filename="${safeName}"`
+    );
+    headers.set("Content-Length", String(fileSize));
+    headers.set("Cache-Control", "no-cache");
 
-    const contentLength = response.headers.get("content-length");
-    if (contentLength) {
-      headers.set("Content-Length", contentLength);
-    }
-
-    return new Response(response.body, {
+    return new Response(new Uint8Array(fileBuffer), {
       status: 200,
       headers,
     });
   } catch (error) {
-    console.error("DOWNLOAD PROXY ERROR:", error);
+    console.error("DOWNLOAD EXPORT ERROR:", error);
     return NextResponse.json(
       { error: "Failed to download requested export file." },
       { status: 500 }

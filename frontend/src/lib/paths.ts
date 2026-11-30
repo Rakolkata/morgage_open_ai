@@ -17,3 +17,21 @@ export function getUploadDir(): string {
   // If cwd is the root directory
   return path.resolve(process.cwd(), "frontend", "uploads");
 }
+
+/**
+ * Returns the absolute path to the exports directory inside frontend.
+ * Supports EXPORTS_DIR environment variable (used in Docker) with reliable fallback.
+ */
+export function getExportsDir(): string {
+  if (process.env.EXPORTS_DIR) {
+    return path.resolve(process.env.EXPORTS_DIR);
+  }
+
+  // If cwd is the frontend directory
+  if (path.basename(process.cwd()) === "frontend") {
+    return path.resolve(process.cwd(), "exports");
+  }
+
+  // If cwd is the root directory
+  return path.resolve(process.cwd(), "frontend", "exports");
+}

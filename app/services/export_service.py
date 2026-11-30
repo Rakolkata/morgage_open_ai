@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -16,9 +17,17 @@ from openpyxl.utils import get_column_letter
 
 logger = logging.getLogger(__name__)
 
-# Directory where export files are saved
+# Directory where export files are saved (stored inside frontend/exports)
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
-EXPORTS_DIR = ROOT_DIR / "exports"
+
+env_exports = os.getenv("EXPORTS_DIR")
+if env_exports:
+    EXPORTS_DIR = Path(env_exports).resolve()
+elif (ROOT_DIR / "frontend" / "exports").exists() or (ROOT_DIR / "frontend").exists():
+    EXPORTS_DIR = ROOT_DIR / "frontend" / "exports"
+else:
+    EXPORTS_DIR = ROOT_DIR / "exports"
+
 EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -470,14 +479,15 @@ def create_audit_exports(
     extracted_data: Any,
     file_name: str | None,
     prompt: str,
-    base_url: str = "http://127.0.0.1:8000"
+    base_url: str = ""
 ) -> dict[str, Any]:
     """
     Creates audit export file in the requested format (excel, json, xml, csv),
     and creates alternate formats for immediate browser availability.
     Returns download URLs and filename details.
     """
-    clean_base_url = base_url.rstrip("/")
+    clean_base_url = base_url.rstrip("/") if base_url else ""
+    url_prefix = f"{clean_base_url}/api/v1/download" if clean_base_url else "/api/v1/download"
     base_name = sanitize_filename(file_name or "loan_doc")
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
@@ -491,7 +501,7 @@ def create_audit_exports(
     excel_path = EXPORTS_DIR / excel_filename
     try:
         generate_excel_export(audit_data, extracted_data, file_name, excel_path)
-        downloads["excel"] = f"{clean_base_url}/api/v1/download/{excel_filename}"
+        downloads["excel"] = f"{url_prefix}/{excel_filename}"
         filenames["excel"] = excel_filename
     except Exception as exc:
         logger.error("Failed to generate Excel export: %s", exc)
@@ -501,7 +511,7 @@ def create_audit_exports(
     json_path = EXPORTS_DIR / json_filename
     try:
         generate_json_export(audit_data, extracted_data, file_name, json_path)
-        downloads["json"] = f"{clean_base_url}/api/v1/download/{json_filename}"
+        downloads["json"] = f"{url_prefix}/{json_filename}"
         filenames["json"] = json_filename
     except Exception as exc:
         logger.error("Failed to generate JSON export: %s", exc)
@@ -511,7 +521,7 @@ def create_audit_exports(
     xml_path = EXPORTS_DIR / xml_filename
     try:
         generate_xml_export(audit_data, extracted_data, file_name, xml_path)
-        downloads["xml"] = f"{clean_base_url}/api/v1/download/{xml_filename}"
+        downloads["xml"] = f"{url_prefix}/{xml_filename}"
         filenames["xml"] = xml_filename
     except Exception as exc:
         logger.error("Failed to generate XML export: %s", exc)
@@ -521,7 +531,7 @@ def create_audit_exports(
     csv_path = EXPORTS_DIR / csv_filename
     try:
         generate_csv_export(audit_data, file_name, csv_path)
-        downloads["csv"] = f"{clean_base_url}/api/v1/download/{csv_filename}"
+        downloads["csv"] = f"{url_prefix}/{csv_filename}"
         filenames["csv"] = csv_filename
     except Exception as exc:
         logger.error("Failed to generate CSV export: %s", exc)

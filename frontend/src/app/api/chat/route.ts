@@ -3,8 +3,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import fs from "fs/promises";
 import path from "path";
-import { getUploadDir } from "@/lib/paths";
+import { getUploadDir, getExportsDir } from "@/lib/paths";
 import { logChatInteraction } from "@/lib/chatLogger";
+
+function toFrontendDownloadUrl(rawUrl: unknown): string {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return "";
+  const clean = rawUrl.trim();
+  const match = clean.match(/\/api\/v1\/download\/([^?#]+)/);
+  if (match) {
+    return `/api/v1/download/${encodeURIComponent(decodeURIComponent(match[1]))}`;
+  }
+  return clean;
+}
 
 export const runtime = "nodejs";
 export const maxDuration = 600;
@@ -61,11 +71,32 @@ async function callFastAPI(
     fileName
   );
 
-  const response = await fetch(`${FASTAPI_URL}/api/v1/chat`, {
-    method: "POST",
-    body: formData,
-    signal: AbortSignal.timeout(600000),
-  });
+  let targetUrl = `${FASTAPI_URL}/api/v1/chat`;
+  let response: Response;
+
+  try {
+    response = await fetch(targetUrl, {
+      method: "POST",
+      body: formData,
+      signal: AbortSignal.timeout(600000),
+    });
+  } catch (fetchErr: any) {
+    if (
+      targetUrl.startsWith("https://") &&
+      (fetchErr?.cause?.code === "ERR_SSL_WRONG_VERSION_NUMBER" ||
+        String(fetchErr?.cause?.message || fetchErr?.message).includes("wrong version number"))
+    ) {
+      console.warn("FASTAPI SSL MISMATCH: Retrying request over HTTP...");
+      targetUrl = targetUrl.replace("https://", "http://");
+      response = await fetch(targetUrl, {
+        method: "POST",
+        body: formData,
+        signal: AbortSignal.timeout(600000),
+      });
+    } else {
+      throw fetchErr;
+    }
+  }
 
   const responseText = await response.text();
 
@@ -636,23 +667,35 @@ export async function POST(request: NextRequest) {
         auditorResponse
       );
 
-      // Persist audit findings and download URLs to document.extracted_data in PostgreSQL
+      // Normalize download URLs to frontend-accessible relative endpoints (/api/v1/download/[filename])
+      const rawPrimaryUrl =
+        auditorResponse.download_url ?? auditorOutput?.download_url ?? null;
+      const cleanPrimaryUrl = rawPrimaryUrl
+        ? toFrontendDownloadUrl(rawPrimaryUrl)
+        : null;
+
+      const rawAvailableDownloads =
+        (auditorResponse.available_downloads ||
+          auditorOutput?.available_downloads ||
+          {}) as Record<string, string>;
+      const cleanAvailableDownloads: Record<string, string> = {};
+      for (const [fmt, u] of Object.entries(rawAvailableDownloads)) {
+        cleanAvailableDownloads[fmt] = toFrontendDownloadUrl(u);
+      }
+
+      // Persist audit findings and frontend download URLs to document.extracted_data in PostgreSQL
       try {
         const currentExtracted = (document.extracted_data as any) || {};
         const updatedExtractedData = {
           ...currentExtracted,
           audit_result: auditorOutput,
-          download_url:
-            auditorResponse.download_url ?? auditorOutput?.download_url ?? null,
+          download_url: cleanPrimaryUrl,
           download_format:
             auditorResponse.download_format ??
             auditorResponse.file_format ??
             auditorOutput?.file_format ??
             null,
-          available_downloads:
-            auditorResponse.available_downloads ??
-            auditorOutput?.available_downloads ??
-            {},
+          available_downloads: cleanAvailableDownloads,
           updated_at: new Date().toISOString(),
         };
 
@@ -664,9 +707,15 @@ export async function POST(request: NextRequest) {
         console.warn("Failed to persist audit_result to documents:", dbErr);
       }
 
-      const auditorAnswer =
+      let auditorAnswer =
         auditorResponse.answer ??
         JSON.stringify(auditorOutput, null, 2);
+
+      // Ensure any direct download markdown links in chat message point to frontend URLs
+      auditorAnswer = auditorAnswer.replace(
+        /https?:\/\/[^\/]+\/api\/v1\/download\//g,
+        "/api/v1/download/"
+      );
 
       const logRes = await logChatInteraction({
         documentId: String(documentId),
@@ -676,6 +725,38 @@ export async function POST(request: NextRequest) {
         message: userMessage,
         response: auditorAnswer,
       });
+
+      // Record export files in PostgreSQL 'exports' table for audit history using frontend
+      try {
+        const exportsDir = getExportsDir();
+        for (const [fmt, rawUrl] of Object.entries(rawAvailableDownloads)) {
+          const downloadUrl = cleanAvailableDownloads[fmt] || toFrontendDownloadUrl(rawUrl);
+          const safeFileName = path.basename(decodeURIComponent(String(rawUrl)));
+
+          let fileSize: bigint | null = null;
+          try {
+            const stat = await fs.stat(path.join(exportsDir, safeFileName));
+            fileSize = BigInt(stat.size);
+          } catch {
+            // Optional file size
+          }
+
+          await prisma.exports.create({
+            data: {
+              document_id: String(documentId),
+              conversation_id: logRes.conversationId || conversationId || null,
+              session_id: sessionId || "default-session",
+              file_name: safeFileName,
+              file_format: fmt.toLowerCase(),
+              storage_path: path.join(exportsDir, safeFileName),
+              download_url: downloadUrl,
+              file_size: fileSize,
+            },
+          });
+        }
+      } catch (exportHistErr) {
+        console.warn("Could not record exports in history table:", exportHistErr);
+      }
 
       return NextResponse.json({
         success: true,
@@ -691,17 +772,13 @@ export async function POST(request: NextRequest) {
         status:
           auditorResponse.status ??
           "success",
-        download_url:
-          auditorResponse.download_url ?? auditorOutput?.download_url ?? null,
+        download_url: cleanPrimaryUrl,
         download_format:
           auditorResponse.download_format ??
           auditorResponse.file_format ??
           auditorOutput?.file_format ??
           null,
-        available_downloads:
-          auditorResponse.available_downloads ??
-          auditorOutput?.available_downloads ??
-          {},
+        available_downloads: cleanAvailableDownloads,
         document_id: documentId,
         conversation_id: logRes.conversationId || conversationId,
         selected_agent: "auditor",

@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Menu,
   Layers3,
@@ -15,11 +15,23 @@ import {
   RefreshCw,
   FileSpreadsheet,
   FileCode,
+  History,
 } from "lucide-react";
 
 import WorkspaceSidebar from "../sidebar/WorkspaceSidebar";
 import ChatWindow from "../chat/ChatWindow";
 import { useChatContext } from "../../context/ChatContext";
+
+interface ExportHistoryItem {
+  id: string;
+  document_id: string;
+  file_name: string;
+  file_format: string;
+  download_url: string;
+  file_size: number | null;
+  document_name: string | null;
+  created_at: string | null;
+}
 
 const tabs = [
   { name: "Document Assistant", icon: FileText },
@@ -42,6 +54,34 @@ export default function MainLayout() {
     auditResult,
   } = useChatContext();
 
+  const [exportHistory, setExportHistory] = useState<ExportHistoryItem[]>([]);
+  const [exportHistoryLoading, setExportHistoryLoading] = useState(false);
+
+  const loadExportHistory = useCallback(async () => {
+    setExportHistoryLoading(true);
+    try {
+      const docId = currentDocument?.document_id || currentDocument?.id;
+      const url = docId
+        ? `/api/exports?document_id=${encodeURIComponent(String(docId))}`
+        : "/api/exports";
+      const res = await fetch(url, { cache: "no-store" });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.exports)) {
+        setExportHistory(data.exports);
+      }
+    } catch (err) {
+      console.error("Failed to load export history:", err);
+    } finally {
+      setExportHistoryLoading(false);
+    }
+  }, [currentDocument]);
+
+  useEffect(() => {
+    if (activeTab === "Export Reports") {
+      void loadExportHistory();
+    }
+  }, [activeTab, loadExportHistory]);
+
   const handleTabChange = (tabName: string) => {
     setActiveTab(tabName);
 
@@ -51,6 +91,9 @@ export default function MainLayout() {
       tabName === "Export Reports"
     ) {
       void refreshExtractedData();
+      if (tabName === "Export Reports") {
+        void loadExportHistory();
+      }
     }
   };
 
@@ -522,6 +565,171 @@ export default function MainLayout() {
                           ) : (
                             <span className="export-status-badge">Available via Auditor</span>
                           )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Generated Export History Table from Database */}
+                    <div className="mt-8 pt-6 border-t border-slate-200">
+                      <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center gap-2">
+                          <History size={17} className="text-slate-600" />
+                          <h3 className="text-sm font-semibold text-slate-800">
+                            Generated Export History
+                          </h3>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void loadExportHistory()}
+                          disabled={exportHistoryLoading}
+                          className="text-xs text-slate-500 hover:text-slate-800 flex items-center gap-1.5 transition-colors"
+                        >
+                          <RefreshCw
+                            size={12}
+                            className={exportHistoryLoading ? "animate-spin" : ""}
+                          />
+                          <span>Refresh History</span>
+                        </button>
+                      </div>
+
+                      {exportHistory.length > 0 ? (
+                        <div className="audit-table-scroll-container">
+                          <div className="placeholder-table">
+                            <div
+                              className="placeholder-table-header"
+                              style={{ display: "grid", gridTemplateColumns: "1.8fr 0.8fr 1.2fr 0.8fr 1fr", minWidth: "680px" }}
+                            >
+                              <span>File Name</span>
+                              <span>Format</span>
+                              <span>Created At</span>
+                              <span>Size</span>
+                              <span>Action</span>
+                            </div>
+
+                            {exportHistory.map((item) => (
+                              <div
+                                key={item.id}
+                                className="placeholder-table-row"
+                                style={{ display: "grid", gridTemplateColumns: "1.8fr 0.8fr 1.2fr 0.8fr 1fr", minWidth: "680px" }}
+                              >
+                                <span className="font-medium text-slate-800 truncate" title={item.file_name}>
+                                  {item.file_name}
+                                </span>
+                                <span className="text-slate-600 uppercase text-xs font-semibold">
+                                  {item.file_format}
+                                </span>
+                                <span className="text-slate-500 text-xs">
+                                  {item.created_at
+                                    ? new Date(item.created_at).toLocaleString()
+                                    : "—"}
+                                </span>
+                                <span className="text-slate-500 text-xs">
+                                  {item.file_size
+                                    ? `${(item.file_size / 1024).toFixed(1)} KB`
+                                    : "—"}
+                                </span>
+                                <span>
+                                  <a
+                                    href={item.download_url}
+                                    download={item.file_name}
+                                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
+                                  >
+                                    <Download size={13} />
+                                    Download
+                                  </a>
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-500 italic py-2">
+                          No export history recorded in database yet.
+                        </p>
+                      )}
+                    </div>
+                  </section>
+                ) : exportHistory.length > 0 ? (
+                  <section className="workspace-placeholder extracted-data-panel">
+                    <div className="extracted-data-header">
+                      <div>
+                        <h2>Export Reports & Downloads</h2>
+                        <p>
+                          Download audited reports and extracted data for{" "}
+                          <strong>{documentName}</strong>
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => void loadExportHistory()}
+                        disabled={exportHistoryLoading}
+                        className="extracted-refresh-btn"
+                        title="Refresh export reports"
+                      >
+                        <RefreshCw
+                          size={14}
+                          className={exportHistoryLoading ? "animate-spin" : ""}
+                        />
+                        <span>Refresh</span>
+                      </button>
+                    </div>
+
+                    <div className="mt-4">
+                      <div className="flex items-center gap-2 mb-3">
+                        <History size={17} className="text-slate-600" />
+                        <h3 className="text-sm font-semibold text-slate-800">
+                          Generated Export History
+                        </h3>
+                      </div>
+
+                      <div className="audit-table-scroll-container">
+                        <div className="placeholder-table">
+                          <div
+                            className="placeholder-table-header"
+                            style={{ display: "grid", gridTemplateColumns: "1.8fr 0.8fr 1.2fr 0.8fr 1fr", minWidth: "680px" }}
+                          >
+                            <span>File Name</span>
+                            <span>Format</span>
+                            <span>Created At</span>
+                            <span>Size</span>
+                            <span>Action</span>
+                          </div>
+
+                          {exportHistory.map((item) => (
+                            <div
+                              key={item.id}
+                              className="placeholder-table-row"
+                              style={{ display: "grid", gridTemplateColumns: "1.8fr 0.8fr 1.2fr 0.8fr 1fr", minWidth: "680px" }}
+                            >
+                              <span className="font-medium text-slate-800 truncate" title={item.file_name}>
+                                {item.file_name}
+                              </span>
+                              <span className="text-slate-600 uppercase text-xs font-semibold">
+                                {item.file_format}
+                              </span>
+                              <span className="text-slate-500 text-xs">
+                                {item.created_at
+                                  ? new Date(item.created_at).toLocaleString()
+                                  : "—"}
+                              </span>
+                              <span className="text-slate-500 text-xs">
+                                {item.file_size
+                                  ? `${(item.file_size / 1024).toFixed(1)} KB`
+                                  : "—"}
+                              </span>
+                              <span>
+                                <a
+                                  href={item.download_url}
+                                  download={item.file_name}
+                                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
+                                >
+                                  <Download size={13} />
+                                  Download
+                                </a>
+                              </span>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     </div>

@@ -56,7 +56,10 @@ services:
       - VLLM_MODEL=mortgage-qwen
       - VLLM_API_KEY=EMPTY
       - VLLM_TIMEOUT_SECONDS=300
+      - EXPORTS_DIR=/app/exports
+      - UPLOAD_DIR=/app/uploads
     volumes:
-      - ./exports:/app/exports
+      - ./frontend/exports:/app/exports
+      - ./frontend/uploads:/app/uploads
     depends_on:
       - vllm

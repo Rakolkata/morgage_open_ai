@@ -42,4 +42,5 @@ uploads/
 frontend/uploads/
 
 # Exports
-exports/
+/exports/
+/frontend/exports/
