@@ -5,6 +5,71 @@ export const runtime = "nodejs";
 
 const DEFAULT_SESSION_ID = "default-session";
 
+function normalizeStoredResponse(
+  rawResponse: string | null | undefined,
+  conv: { id: string; document_id: string; documents?: { filename?: string } | null },
+  agentName?: string
+): string {
+  if (!rawResponse || typeof rawResponse !== "string") {
+    return rawResponse || "";
+  }
+
+  const trimmed = rawResponse.trim();
+  // If it is already a valid JSON object, keep it as-is
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object") {
+        return rawResponse;
+      }
+    } catch {
+      // Not top-level JSON, proceed to extract embedded JSON/markdown
+    }
+  }
+
+  // Check for embedded JSON block: ```json ... ``` or ```{ ... }```
+  const jsonMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
+  if (jsonMatch && jsonMatch[1]) {
+    try {
+      const innerJson = JSON.parse(jsonMatch[1].trim());
+      if (innerJson && typeof innerJson === "object") {
+        const isAudit =
+          Boolean(innerJson.findings) ||
+          typeof innerJson.total_checks === "number" ||
+          agentName?.toLowerCase().includes("audit") ||
+          trimmed.includes("Auditor Agent");
+
+        const normalized = {
+          success: true,
+          answer: trimmed,
+          agent_name:
+            innerJson.agent_name ||
+            agentName ||
+            (isAudit ? "Auditor Agent" : "Data Extractor Agent"),
+          agent_output: innerJson,
+          model: innerJson.model || "llama3.2:latest",
+          file_name: innerJson.file_name || conv.documents?.filename || null,
+          status: innerJson.status || "success",
+          download_url: innerJson.download_url || null,
+          download_format:
+            innerJson.file_format || innerJson.download_format || null,
+          available_downloads: innerJson.available_downloads || {},
+          document_id: conv.document_id,
+          conversation_id: conv.id,
+          selected_agent: isAudit ? "auditor" : "data_extractor",
+          ...innerJson,
+        };
+
+        return JSON.stringify(normalized, null, 2);
+      }
+    } catch {
+      // Fallback
+    }
+  }
+
+  return rawResponse;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -47,7 +112,7 @@ export async function GET(request: NextRequest) {
         if (log.response) {
           messages.push({
             role: "assistant",
-            content: log.response,
+            content: normalizeStoredResponse(log.response, conv, log.agent),
             agent: log.agent,
             timestamp: log.created_at?.toISOString(),
           });

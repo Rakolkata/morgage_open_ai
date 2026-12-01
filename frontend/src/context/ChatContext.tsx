@@ -123,6 +123,7 @@ interface ChatContextType {
   activeConversationId: string | null;
   setActiveConversationId: React.Dispatch<React.SetStateAction<string | null>>;
   openConversation: (id: string) => void;
+  promoteConversationToTop: (id: string) => void;
   refreshConversations: () => Promise<void>;
 }
 
@@ -258,6 +259,8 @@ export function ChatProvider({
           file_format: result.download_format || result.audit_result.file_format || "excel",
           available_downloads: result.available_downloads || result.audit_result.available_downloads || {},
         });
+      } else {
+        setAuditResult(null);
       }
     } catch (error) {
       console.error("LOAD EXTRACTED DATA ERROR:", error);
@@ -396,7 +399,7 @@ export function ChatProvider({
   }, []);
 
   // -----------------------------
-  // Sync active conversation state in memory
+  // Sync active conversation state in memory (in-place, preserving list order)
   // -----------------------------
 
   useEffect(() => {
@@ -412,13 +415,16 @@ export function ChatProvider({
       normalizeDocument(currentDocument);
 
     setConversations((previous) => {
-      const existing = previous.find(
+      const index = previous.findIndex(
         (c) => c.id === activeConversationId
       );
+      if (index === -1) return previous;
+
+      const existing = previous[index];
 
       const title = firstUserMessage
         ? firstUserMessage.content.slice(0, 55)
-        : existing?.title ||
+        : existing.title ||
           (currentDocument?.filename
             ? String(currentDocument.filename)
             : "Mortgage Conversation");
@@ -428,15 +434,13 @@ export function ChatProvider({
         title,
         messages,
         document: normalizedDocument,
-        createdAt:
-          existing?.createdAt || new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdAt: existing.createdAt || new Date().toISOString(),
+        updatedAt: existing.updatedAt || new Date().toISOString(),
       };
 
-      return [
-        updated,
-        ...previous.filter((item) => item.id !== activeConversationId),
-      ];
+      const next = [...previous];
+      next[index] = updated;
+      return next;
     });
   }, [
     messages,
@@ -481,6 +485,7 @@ export function ChatProvider({
     if (!conversation) return;
 
     setLoading(false);
+    setAuditResult(null);
     setActiveConversationId(conversation.id);
     setMessages(conversation.messages || []);
 
@@ -488,6 +493,29 @@ export function ChatProvider({
       normalizeDocument(conversation.document)
     );
   };
+
+  // -----------------------------
+  // Promote conversation to top (when user chats in it)
+  // -----------------------------
+
+  const promoteConversationToTop = useCallback((id: string): void => {
+    if (!id) return;
+
+    setConversations((previous) => {
+      const target = previous.find((item) => item.id === id);
+      if (!target) return previous;
+
+      const updated: Conversation = {
+        ...target,
+        updatedAt: new Date().toISOString(),
+      };
+
+      return [
+        updated,
+        ...previous.filter((item) => item.id !== id),
+      ];
+    });
+  }, []);
 
   // -----------------------------
   // Context value
@@ -529,6 +557,7 @@ export function ChatProvider({
     activeConversationId,
     setActiveConversationId,
     openConversation,
+    promoteConversationToTop,
     refreshConversations,
   };
 

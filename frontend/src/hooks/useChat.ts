@@ -136,6 +136,7 @@ export default function useChat() {
     setAuditResult,
     activeConversationId,
     setActiveConversationId,
+    promoteConversationToTop,
     refreshConversations,
   } = useChatContext();
 
@@ -164,6 +165,9 @@ export default function useChat() {
     };
 
     setMessages((previous) => [...previous, userMessage]);
+    if (activeConversationId) {
+      promoteConversationToTop(activeConversationId);
+    }
     setLoading(true);
 
     try {
@@ -322,6 +326,9 @@ export default function useChat() {
 
       if (response.conversation_id && response.conversation_id !== activeConversationId) {
         setActiveConversationId(response.conversation_id);
+      }
+      if (response.conversation_id) {
+        promoteConversationToTop(response.conversation_id);
       }
 
       console.log(`${normalizedAgent.toUpperCase()} RESPONSE:`, response);

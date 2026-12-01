@@ -199,8 +199,164 @@ function renderReadableValue(value: any, key?: string): ReactNode {
 // Structured Response Parser
 // ------------------------------------
 
+function cleanDownloadUrl(rawUrl: unknown): string {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return "";
+  const clean = rawUrl.trim();
+  const match = clean.match(/\/api\/v1\/download\/([^?#]+)/);
+  if (match) {
+    return `/api/v1/download/${match[1]}`;
+  }
+  return clean;
+}
+
+function cleanDownloadsMap(dls: unknown): Record<string, string> {
+  if (!dls || typeof dls !== "object") return {};
+  const cleaned: Record<string, string> = {};
+  for (const [k, v] of Object.entries(dls as Record<string, unknown>)) {
+    if (typeof v === "string" && v.trim()) {
+      cleaned[k.toLowerCase()] = cleanDownloadUrl(v);
+    }
+  }
+  return cleaned;
+}
+
+function extractEmbeddedJSON(text: string): any {
+  if (typeof text !== "string") return null;
+
+  // 1. Try ```json ... ``` or ``` ... ```
+  const match = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
+  if (match && match[1]) {
+    try {
+      const parsed = JSON.parse(match[1].trim());
+      if (parsed && typeof parsed === "object") {
+        return parsed;
+      }
+    } catch {
+      // Continue to next check
+    }
+  }
+
+  // 2. Try looking for JSON object from first '{' to last '}'
+  const firstBrace = text.indexOf("{");
+  const lastBrace = text.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      const candidate = text.substring(firstBrace, lastBrace + 1);
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object") {
+        return parsed;
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  return null;
+}
+
 function getStructuredResponse(content: string) {
-  const parsed = parseJSON(content);
+  let parsed = parseJSON(content);
+
+  // If content is not valid top-level JSON, check for embedded JSON blocks in markdown (e.g. historical chat logs)
+  if (!parsed || typeof parsed !== "object") {
+    const embedded = extractEmbeddedJSON(content);
+    if (embedded && typeof embedded === "object") {
+      const docMatch = content.match(/(?:\*\*Document:\*\*|Document:)\s*([^\s*\n]+)/i);
+      const modelMatch = content.match(/(?:\*\*Model:\*\*|Model:)\s*([^\s*\n]+)/i);
+      const fileName = docMatch
+        ? docMatch[1].replace(/[*`~]/g, "").trim()
+        : (embedded.file_name ?? null);
+
+      parsed = {
+        ...embedded,
+        success: true,
+        answer: content,
+        agent_name:
+          embedded.agent_name ||
+          (content.includes("Auditor")
+            ? "Auditor Agent"
+            : content.includes("Extractor")
+            ? "Data Extractor Agent"
+            : "Orchestrator Agent"),
+        agent_output: embedded,
+        model:
+          embedded.model ||
+          (modelMatch ? modelMatch[1].replace(/[*`~]/g, "").trim() : "llama3.2:latest"),
+        file_name: fileName,
+        status: embedded.status || "success",
+        download_url: cleanDownloadUrl(embedded.download_url),
+        download_format: embedded.file_format ?? embedded.download_format ?? null,
+        available_downloads: cleanDownloadsMap(embedded.available_downloads),
+      };
+    } else {
+      // Check if it's an Auditor markdown text report with Verification Summary
+      const isAuditorText =
+        content.includes("Auditor Agent Report") ||
+        content.includes("Verification Summary") ||
+        /Total Checks:?\*?\*?\s*\d+/i.test(content);
+
+      if (isAuditorText) {
+        const totalChecksMatch = content.match(/Total Checks:?\*?\*?\s*(\d+)/i);
+        const passedMatch = content.match(/Passed[^*:]*:?\*?\*?\s*(\d+)/i);
+        const exceptionsMatch = content.match(/Exceptions[^*:]*:?\*?\*?\s*(\d+)/i);
+        const missingMatch = content.match(/Missing[^*:]*:?\*?\*?\s*(\d+)/i);
+        const verdictMatch = content.match(/Overall Verdict:?\*?\*?\s*([^\n]+)/i);
+        const docMatch = content.match(/(?:\*\*Document:\*\*|Document:)\s*([^\s*\n]+)/i);
+        const fmtMatch = content.match(/(?:\*\*Format:\*\*|Format:)\s*([A-Za-z0-9]+)/i);
+
+        const dlMatch =
+          content.match(/\[(?:📥|🔗)?\s*Click Here to Download\s+([^\]]+)\]\(([^)]+)\)/i) ||
+          content.match(/(?:Download Link|Direct Browser URL):?\*?\*?\s*(?:\[[^\]]+\]\()?(https?:\/\/[^\s)]+|\/api\/v1\/download\/[^\s)]+)/i);
+
+        const availDownloads: Record<string, string> = {};
+        const availRegex = /\[([A-Za-z0-9]+)(?:\s+Report)?\]\(([^)]+)\)/gi;
+        let m;
+        while ((m = availRegex.exec(content)) !== null) {
+          const key = m[1].toLowerCase().replace(/\s+report$/, "");
+          if (["excel", "json", "xml", "csv", "xlsx"].includes(key)) {
+            availDownloads[key === "xlsx" ? "excel" : key] = m[2];
+          }
+        }
+
+        const totalChecks = totalChecksMatch ? parseInt(totalChecksMatch[1], 10) : undefined;
+        const passed = passedMatch ? parseInt(passedMatch[1], 10) : undefined;
+        const exceptions = exceptionsMatch ? parseInt(exceptionsMatch[1], 10) : undefined;
+        const missing = missingMatch ? parseInt(missingMatch[1], 10) : undefined;
+        const verdict = verdictMatch ? verdictMatch[1].replace(/[*`~]/g, "").trim() : undefined;
+        const fileName = docMatch ? docMatch[1].replace(/[*`~]/g, "").trim() : null;
+        const fmt = fmtMatch ? fmtMatch[1].trim().toLowerCase() : "excel";
+        const primaryDl = dlMatch
+          ? (dlMatch[2] || dlMatch[1])
+          : (availDownloads[fmt] || Object.values(availDownloads)[0] || null);
+
+        const syntheticAudit = {
+          total_checks: totalChecks,
+          passed: passed,
+          exceptions: exceptions,
+          missing_evidence: missing,
+          verdict: verdict,
+          findings: [],
+          file_format: fmt,
+          download_url: primaryDl,
+          available_downloads: availDownloads,
+        };
+
+        parsed = {
+          ...syntheticAudit,
+          success: true,
+          answer: content,
+          agent_name: "Auditor Agent",
+          agent_output: syntheticAudit,
+          model: "llama3.2:latest",
+          file_name: fileName,
+          status: "success",
+          download_url: primaryDl,
+          download_format: fmt,
+          available_downloads: availDownloads,
+        };
+      }
+    }
+  }
 
   if (!parsed || typeof parsed !== "object") {
     return null;
@@ -285,35 +441,67 @@ function getStructuredResponse(content: string) {
     Boolean(output?.findings) ||
     typeof output?.total_checks === "number" ||
     Boolean(output?.verdict) ||
+    Boolean(parsed?.findings) ||
+    typeof parsed?.total_checks === "number" ||
     parsed?.agent_name === "Auditor Agent" ||
-    output?.agent_name === "Auditor Agent";
+    output?.agent_name === "Auditor Agent" ||
+    parsed?.selected_agent === "auditor" ||
+    output?.selected_agent === "auditor";
 
   const audit = isAudit
     ? {
         total_checks:
           typeof output?.total_checks === "number"
             ? output.total_checks
+            : typeof parsed?.total_checks === "number"
+            ? parsed.total_checks
             : Array.isArray(output?.findings)
             ? output.findings.length
+            : Array.isArray(parsed?.findings)
+            ? parsed.findings.length
             : undefined,
         passed:
-          typeof output?.passed === "number" ? output.passed : undefined,
+          typeof output?.passed === "number"
+            ? output.passed
+            : typeof parsed?.passed === "number"
+            ? parsed.passed
+            : undefined,
         exceptions:
-          typeof output?.exceptions === "number" ? output.exceptions : undefined,
+          typeof output?.exceptions === "number"
+            ? output.exceptions
+            : typeof parsed?.exceptions === "number"
+            ? parsed.exceptions
+            : undefined,
         missing_evidence:
           typeof output?.missing_evidence === "number"
             ? output.missing_evidence
+            : typeof parsed?.missing_evidence === "number"
+            ? parsed.missing_evidence
             : undefined,
         verdict:
-          typeof output?.verdict === "string" ? output.verdict : undefined,
-        findings: Array.isArray(output?.findings) ? output.findings : [],
+          typeof output?.verdict === "string"
+            ? output.verdict
+            : typeof parsed?.verdict === "string"
+            ? parsed.verdict
+            : undefined,
+        findings: Array.isArray(output?.findings)
+          ? output.findings
+          : Array.isArray(parsed?.findings)
+          ? parsed.findings
+          : [],
         file_format:
-          output?.file_format ?? parsed?.download_format ?? "excel",
-        download_url:
-          output?.download_url ?? parsed?.download_url ?? null,
-        export_filename: output?.export_filename ?? null,
-        available_downloads:
-          (output?.available_downloads || parsed?.available_downloads) ?? {},
+          output?.file_format ??
+          parsed?.file_format ??
+          parsed?.download_format ??
+          "excel",
+        download_url: cleanDownloadUrl(
+          output?.download_url ?? parsed?.download_url ?? null
+        ),
+        export_filename:
+          output?.export_filename ?? parsed?.export_filename ?? null,
+        available_downloads: cleanDownloadsMap(
+          output?.available_downloads || parsed?.available_downloads || {}
+        ),
       }
     : null;
 
@@ -404,18 +592,25 @@ export default function ChatMessage({
     output?.document_id;
 
   const downloadUrl =
-    metadata?.download_url ??
-    output?.download_url;
+    cleanDownloadUrl(
+      audit?.download_url ??
+      metadata?.download_url ??
+      output?.download_url
+    );
 
   const downloadFormat =
+    audit?.file_format ??
     metadata?.download_format ??
     output?.download_format ??
+    output?.file_format ??
     "File";
 
   const availableDownloads =
-    (metadata?.available_downloads || output?.available_downloads) as
-      | Record<string, string>
-      | undefined;
+    cleanDownloadsMap(
+      audit?.available_downloads ||
+      metadata?.available_downloads ||
+      output?.available_downloads
+    );
 
   const documentTypes =
     plan?.document_types ??
@@ -509,6 +704,8 @@ export default function ChatMessage({
                           typeof availableDownloads === "object" &&
                           Object.entries(availableDownloads).map(
                             ([fmt, link]) =>
+                              fmt.toLowerCase() !==
+                                String(downloadFormat).toLowerCase() &&
                               link !== downloadUrl && (
                                 <a
                                   key={fmt}

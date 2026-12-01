@@ -347,16 +347,7 @@ export async function POST(request: NextRequest) {
         orchestratorResponse.answer ??
         JSON.stringify(orchestratorOutput, null, 2);
 
-      const logRes = await logChatInteraction({
-        documentId: String(documentId),
-        conversationId,
-        sessionId,
-        agent: "Orchestrator Agent",
-        message: userMessage,
-        response: orchestratorAnswer,
-      });
-
-      return NextResponse.json({
+      const responsePayload = {
         success: true,
         answer: orchestratorAnswer,
         agent_name:
@@ -370,9 +361,22 @@ export async function POST(request: NextRequest) {
           document.filename,
         status: orchestratorResponse.status ?? "success",
         document_id: documentId,
-        conversation_id: logRes.conversationId || conversationId,
+        conversation_id: conversationId,
         selected_agent: "orchestrator",
+      };
+
+      const logRes = await logChatInteraction({
+        documentId: String(documentId),
+        conversationId,
+        sessionId,
+        agent: "Orchestrator Agent",
+        message: userMessage,
+        response: JSON.stringify(responsePayload, null, 2),
       });
+
+      responsePayload.conversation_id = logRes.conversationId || conversationId;
+
+      return NextResponse.json(responsePayload);
     }
 
     // --------------------------------------------------
@@ -574,57 +578,43 @@ export async function POST(request: NextRequest) {
         2
       );
 
+      const responsePayload = {
+        success: true,
+        answer: extractorAnswer,
+        model: extractorResponse.model ?? null,
+        agent_name:
+          extractorResponse.agent_name ??
+          "Data Extractor Agent",
+        agent_output: normalizedExtractionResult,
+        extraction_plan: extractionPlan,
+        extraction_result: normalizedExtractionResult,
+        extracted_fields: normalizedFields,
+        fields: normalizedFields,
+        missing_fields: normalizedMissingFields,
+        warnings,
+        file_name:
+          extractorResponse.file_name ??
+          document.filename,
+        status:
+          extractorResponse.status ??
+          "success",
+        document_id: documentId,
+        conversation_id: conversationId,
+        selected_agent: "data_extractor",
+      };
+
       const logRes = await logChatInteraction({
         documentId: String(documentId),
         conversationId,
         sessionId,
         agent: "Data Extractor Agent",
         message: userMessage,
-        response: extractorAnswer,
+        response: JSON.stringify(responsePayload, null, 2),
       });
 
-      return NextResponse.json({
-        success: true,
+      responsePayload.conversation_id = logRes.conversationId || conversationId;
 
-        answer: extractorAnswer,
-
-        model:
-          extractorResponse.model ??
-          null,
-
-        agent_name:
-          extractorResponse.agent_name ??
-          "Data Extractor Agent",
-
-        // Consistent normalized data
-        agent_output: normalizedExtractionResult,
-
-        extraction_plan: extractionPlan,
-
-        extraction_result: normalizedExtractionResult,
-
-        extracted_fields: normalizedFields,
-
-        fields: normalizedFields,
-
-        missing_fields: normalizedMissingFields,
-
-        warnings,
-
-        file_name:
-          extractorResponse.file_name ??
-          document.filename,
-
-        status:
-          extractorResponse.status ??
-          "success",
-
-        document_id: documentId,
-
-        conversation_id: logRes.conversationId || conversationId,
-
-        selected_agent: "data_extractor",
-      });
+      return NextResponse.json(responsePayload);
     }
 
     // --------------------------------------------------
@@ -717,14 +707,42 @@ export async function POST(request: NextRequest) {
         "/api/v1/download/"
       );
 
+      const responsePayload = {
+        success: true,
+        answer: auditorAnswer,
+        agent_name:
+          auditorResponse.agent_name ??
+          "Auditor Agent",
+        agent_output: auditorOutput,
+        model: auditorResponse.model ?? null,
+        file_name:
+          auditorResponse.file_name ??
+          document.filename,
+        status:
+          auditorResponse.status ??
+          "success",
+        download_url: cleanPrimaryUrl,
+        download_format:
+          auditorResponse.download_format ??
+          auditorResponse.file_format ??
+          auditorOutput?.file_format ??
+          null,
+        available_downloads: cleanAvailableDownloads,
+        document_id: documentId,
+        conversation_id: conversationId,
+        selected_agent: "auditor",
+      };
+
       const logRes = await logChatInteraction({
         documentId: String(documentId),
         conversationId,
         sessionId,
         agent: "Auditor Agent",
         message: userMessage,
-        response: auditorAnswer,
+        response: JSON.stringify(responsePayload, null, 2),
       });
+
+      responsePayload.conversation_id = logRes.conversationId || conversationId;
 
       // Record export files in PostgreSQL 'exports' table for audit history using frontend
       try {
@@ -758,31 +776,7 @@ export async function POST(request: NextRequest) {
         console.warn("Could not record exports in history table:", exportHistErr);
       }
 
-      return NextResponse.json({
-        success: true,
-        answer: auditorAnswer,
-        agent_name:
-          auditorResponse.agent_name ??
-          "Auditor Agent",
-        agent_output: auditorOutput,
-        model: auditorResponse.model ?? null,
-        file_name:
-          auditorResponse.file_name ??
-          document.filename,
-        status:
-          auditorResponse.status ??
-          "success",
-        download_url: cleanPrimaryUrl,
-        download_format:
-          auditorResponse.download_format ??
-          auditorResponse.file_format ??
-          auditorOutput?.file_format ??
-          null,
-        available_downloads: cleanAvailableDownloads,
-        document_id: documentId,
-        conversation_id: logRes.conversationId || conversationId,
-        selected_agent: "auditor",
-      });
+      return NextResponse.json(responsePayload);
     }
 
     // --------------------------------------------------
