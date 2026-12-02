@@ -341,10 +341,67 @@ export default function useChat() {
         );
       }
 
-      // If Auditor Agent was executed, store the structured audit output
+      // Replace the pending message or append final message helper
+      const replacePendingOrAppend = (pendingAgent: string, finalMsg: ChatMessage) => {
+        setMessages((previous) => {
+          const updated = [...previous];
+          let pendingIdx = -1;
+
+          for (let i = updated.length - 1; i >= 0; i--) {
+            if (
+              updated[i].role === "assistant" &&
+              updated[i].agent === pendingAgent &&
+              typeof updated[i].content === "string" &&
+              updated[i].content.startsWith("⏳")
+            ) {
+              pendingIdx = i;
+              break;
+            }
+          }
+
+          if (pendingIdx !== -1) {
+            updated[pendingIdx] = finalMsg;
+            return updated;
+          }
+
+          return [...updated, finalMsg];
+        });
+      };
+
+      // If Auditor Agent was executed, store the structured dynamic audit output
       if (normalizedAgent === "auditor") {
         const auditOutput = (response.agent_output || {}) as Record<string, unknown>;
         const auditData = {
+          selected_prompt_key:
+            typeof auditOutput.selected_prompt_key === "string"
+              ? auditOutput.selected_prompt_key
+              : undefined,
+          selected_prompt_label:
+            typeof auditOutput.selected_prompt_label === "string"
+              ? auditOutput.selected_prompt_label
+              : undefined,
+          loan_type:
+            typeof auditOutput.loan_type === "string"
+              ? auditOutput.loan_type
+              : undefined,
+          transaction_type:
+            typeof auditOutput.transaction_type === "string"
+              ? auditOutput.transaction_type
+              : undefined,
+          orchestrator_reasoning:
+            typeof auditOutput.orchestrator_reasoning === "string"
+              ? auditOutput.orchestrator_reasoning
+              : undefined,
+          summary:
+            typeof auditOutput.summary === "string"
+              ? auditOutput.summary
+              : undefined,
+          columns: Array.isArray(auditOutput.columns)
+            ? (auditOutput.columns as string[])
+            : undefined,
+          rows: Array.isArray(auditOutput.rows)
+            ? (auditOutput.rows as Array<Record<string, unknown>>)
+            : undefined,
           total_checks:
             typeof auditOutput.total_checks === "number"
               ? auditOutput.total_checks
@@ -387,35 +444,10 @@ export default function useChat() {
         setAuditResult(auditData);
       }
 
-      // Display the actual Agent API response, replacing the pending status message
-      setMessages((previous) => {
-        const updated = [...previous];
-        let pendingIdx = -1;
-
-        for (let i = updated.length - 1; i >= 0; i--) {
-          if (
-            updated[i].role === "assistant" &&
-            updated[i].agent === agentDisplayName &&
-            typeof updated[i].content === "string" &&
-            updated[i].content.startsWith("⏳")
-          ) {
-            pendingIdx = i;
-            break;
-          }
-        }
-
-        const finalMsg: ChatMessage = {
-          role: "assistant",
-          agent: response.agent_name || agentDisplayName,
-          content: getResponseContent(response),
-        };
-
-        if (pendingIdx !== -1) {
-          updated[pendingIdx] = finalMsg;
-          return updated;
-        }
-
-        return [...updated, finalMsg];
+      replacePendingOrAppend(agentDisplayName, {
+        role: "assistant",
+        agent: response.agent_name || agentDisplayName,
+        content: getResponseContent(response),
       });
 
       // Refresh extracted fields in side panel if data extractor or auditor was executed
@@ -554,9 +586,278 @@ export default function useChat() {
     }
   };
 
+  const runAuditWorkflow = async (userPromptHint?: string): Promise<void> => {
+    if (loading) return;
+
+    const docId = currentDocument?.document_id || currentDocument?.id;
+    if (!docId) {
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: "assistant",
+          content: "Please upload and extract a PDF document before running an audit.",
+        },
+      ]);
+      return;
+    }
+
+    const documentId = String(docId);
+    const requestText =
+      userPromptHint?.trim() ||
+      "Audit this document and extracted data using the appropriate post-closing audit prompt.";
+
+    setMessages((previous) => [
+      ...previous,
+      { role: "user", content: requestText },
+    ]);
+
+    if (activeConversationId) {
+      promoteConversationToTop(activeConversationId);
+    }
+    setLoading(true);
+
+    const replacePending = (agentLabel: string, finalMsg: ChatMessage) => {
+      setMessages((previous) => {
+        const updated = [...previous];
+        for (let i = updated.length - 1; i >= 0; i--) {
+          if (
+            updated[i].role === "assistant" &&
+            updated[i].agent === agentLabel &&
+            typeof updated[i].content === "string" &&
+            updated[i].content.startsWith("⏳")
+          ) {
+            updated[i] = finalMsg;
+            return updated;
+          }
+        }
+        return [...updated, finalMsg];
+      });
+    };
+
+    try {
+      const history = messages.slice(-12).map((msg) => ({
+        role: msg.role === "user" ? "user" : "assistant",
+        content: msg.content,
+      }));
+
+      const extractedPayload =
+        extractedFields.length > 0
+          ? {
+              extracted_fields: extractedFields.map((f) => ({
+                field_path: f.field_path,
+                value: f.value,
+                document_type: f.document_type || "CD",
+                page: f.page || 1,
+                source_text: f.source_text || "",
+                confidence: f.confidence || 0.95,
+              })),
+            }
+          : undefined;
+
+      // Step 1: Orchestrator chooses which audit prompt applies to this document
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: "assistant",
+          agent: "Orchestrator Agent",
+          content:
+            "⏳ Orchestrator Agent — Analyzing loan type and selecting matching audit prompt...",
+        },
+      ]);
+
+      const routeResponse = (await sendChatMessage(
+        requestText,
+        documentId,
+        history,
+        "audit_orchestrator",
+        extractedPayload ? { extracted_data: extractedPayload } : undefined,
+        activeConversationId
+      )) as ChatApiResponse;
+
+      let convId = activeConversationId;
+      if (routeResponse.conversation_id) {
+        convId = routeResponse.conversation_id;
+        if (convId !== activeConversationId) {
+          setActiveConversationId(convId);
+        }
+        promoteConversationToTop(convId);
+      }
+
+      if (routeResponse.success === false) {
+        throw new Error(
+          typeof routeResponse.error === "string"
+            ? routeResponse.error
+            : "Orchestrator failed to select an audit prompt."
+        );
+      }
+
+      replacePending("Orchestrator Agent", {
+        role: "assistant",
+        agent: routeResponse.agent_name || "Orchestrator Agent",
+        content: getResponseContent(routeResponse),
+      });
+
+      const routeOutput = (routeResponse.agent_output || {}) as Record<string, unknown>;
+      const selectedPromptKey =
+        typeof routeOutput.selected_prompt_key === "string"
+          ? routeOutput.selected_prompt_key
+          : undefined;
+      const detectedLoanType =
+        typeof routeOutput.detected_loan_type === "string"
+          ? routeOutput.detected_loan_type
+          : undefined;
+      const detectedTxType =
+        typeof routeOutput.detected_transaction_type === "string"
+          ? routeOutput.detected_transaction_type
+          : undefined;
+      const orchestratorReasoning =
+        typeof routeOutput.reasoning === "string"
+          ? routeOutput.reasoning
+          : undefined;
+
+      // Step 2: Auditor Agent runs the audit strictly using the chosen prompt
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: "assistant",
+          agent: "Auditor Agent",
+          content: selectedPromptKey
+            ? `⏳ Auditor Agent — Auditing document with prompt "${selectedPromptKey}"...`
+            : "⏳ Auditor Agent — Auditing document with selected prompt...",
+        },
+      ]);
+
+      const auditorResponse = (await sendChatMessage(
+        requestText,
+        documentId,
+        history,
+        "auditor",
+        {
+          ...(extractedPayload ? { extracted_data: extractedPayload } : {}),
+          ...(selectedPromptKey ? { selected_prompt_key: selectedPromptKey } : {}),
+          ...(detectedLoanType ? { detected_loan_type: detectedLoanType } : {}),
+          ...(detectedTxType ? { detected_transaction_type: detectedTxType } : {}),
+          ...(orchestratorReasoning ? { orchestrator_reasoning: orchestratorReasoning } : {}),
+        },
+        convId
+      )) as ChatApiResponse;
+
+      if (auditorResponse.conversation_id) {
+        if (auditorResponse.conversation_id !== convId) {
+          setActiveConversationId(auditorResponse.conversation_id);
+        }
+        promoteConversationToTop(auditorResponse.conversation_id);
+      }
+
+      if (auditorResponse.success === false) {
+        throw new Error(
+          typeof auditorResponse.error === "string"
+            ? auditorResponse.error
+            : "Auditor Agent failed to complete audit."
+        );
+      }
+
+      const auditOutput = (auditorResponse.agent_output || {}) as Record<string, unknown>;
+      setAuditResult({
+        selected_prompt_key:
+          typeof auditOutput.selected_prompt_key === "string"
+            ? auditOutput.selected_prompt_key
+            : selectedPromptKey,
+        selected_prompt_label:
+          typeof auditOutput.selected_prompt_label === "string"
+            ? auditOutput.selected_prompt_label
+            : undefined,
+        loan_type:
+          typeof auditOutput.loan_type === "string"
+            ? auditOutput.loan_type
+            : detectedLoanType,
+        transaction_type:
+          typeof auditOutput.transaction_type === "string"
+            ? auditOutput.transaction_type
+            : detectedTxType,
+        orchestrator_reasoning:
+          typeof auditOutput.orchestrator_reasoning === "string"
+            ? auditOutput.orchestrator_reasoning
+            : orchestratorReasoning,
+        summary:
+          typeof auditOutput.summary === "string"
+            ? auditOutput.summary
+            : undefined,
+        columns: Array.isArray(auditOutput.columns)
+          ? (auditOutput.columns as string[])
+          : undefined,
+        rows: Array.isArray(auditOutput.rows)
+          ? (auditOutput.rows as Array<Record<string, unknown>>)
+          : undefined,
+        total_checks:
+          typeof auditOutput.total_checks === "number"
+            ? auditOutput.total_checks
+            : undefined,
+        passed:
+          typeof auditOutput.passed === "number"
+            ? auditOutput.passed
+            : undefined,
+        exceptions:
+          typeof auditOutput.exceptions === "number"
+            ? auditOutput.exceptions
+            : undefined,
+        missing_evidence:
+          typeof auditOutput.missing_evidence === "number"
+            ? auditOutput.missing_evidence
+            : undefined,
+        verdict:
+          typeof auditOutput.verdict === "string"
+            ? auditOutput.verdict
+            : undefined,
+        findings: Array.isArray(auditOutput.findings)
+          ? (auditOutput.findings as any[])
+          : undefined,
+        download_url:
+          auditorResponse.download_url ||
+          (auditOutput.download_url as string) ||
+          null,
+        file_format:
+          auditorResponse.download_format ||
+          (auditOutput.file_format as string) ||
+          "excel",
+        export_filename: (auditOutput.export_filename as string) || null,
+        available_downloads:
+          auditorResponse.available_downloads ||
+          (auditOutput.available_downloads as Record<string, string>) ||
+          {},
+      });
+
+      replacePending("Auditor Agent", {
+        role: "assistant",
+        agent: auditorResponse.agent_name || "Auditor Agent",
+        content: getResponseContent(auditorResponse),
+      });
+
+      try {
+        await refreshExtractedData();
+      } catch (refreshErr) {
+        console.warn("Could not refresh extracted data:", refreshErr);
+      }
+    } catch (error: unknown) {
+      console.error("AUDIT WORKFLOW ERROR:", error);
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: "assistant",
+          agent: "Workflow Error",
+          content: getErrorMessage(error),
+        },
+      ]);
+    } finally {
+      setLoading(false);
+      void refreshConversations();
+    }
+  };
+
   return {
     messages,
     loading,
     sendMessage,
+    runAuditWorkflow,
   };
 }

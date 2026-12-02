@@ -323,24 +323,45 @@ export default function MainLayout() {
                       </div>
                     </div>
 
+                    {/* Selected Prompt Info */}
+                    {(auditResult.selected_prompt_key || auditResult.summary) && (
+                      <div className="mb-3 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1">
+                        {auditResult.selected_prompt_key && (
+                          <p>
+                            <strong>Selected Audit Prompt:</strong>{" "}
+                            <span className="font-mono text-slate-800">{auditResult.selected_prompt_key}</span>
+                          </p>
+                        )}
+                        {(auditResult.loan_type || auditResult.transaction_type) && (
+                          <p>
+                            <strong>Detected Classification:</strong>{" "}
+                            {auditResult.loan_type || "—"} | {auditResult.transaction_type || "—"}
+                          </p>
+                        )}
+                        {auditResult.summary && (
+                          <p className="text-slate-600">{auditResult.summary}</p>
+                        )}
+                      </div>
+                    )}
+
                     {/* Summary Metric Cards */}
                     <div className="audit-metrics-grid">
                       <div className="audit-metric-card">
                         <span className="metric-label">Total Checks</span>
-                        <strong className="metric-val">{auditResult.total_checks ?? auditResult.findings?.length ?? 0}</strong>
+                        <strong className="metric-val">{auditResult.total_checks ?? auditResult.rows?.length ?? auditResult.findings?.length ?? 0}</strong>
                         <span className="metric-sub">Parameters verified</span>
                       </div>
 
                       <div className="audit-metric-card metric-passed">
                         <span className="metric-label">Passed</span>
                         <strong className="metric-val text-emerald-600">{auditResult.passed ?? 0}</strong>
-                        <span className="metric-sub">Matches document</span>
+                        <span className="metric-sub">Compliant checks</span>
                       </div>
 
                       <div className="audit-metric-card metric-flagged">
                         <span className="metric-label">Exceptions</span>
                         <strong className="metric-val text-amber-600">{auditResult.exceptions ?? 0}</strong>
-                        <span className="metric-sub">Discrepancies found</span>
+                        <span className="metric-sub">Issues found</span>
                       </div>
 
                       <div className="audit-metric-card">
@@ -350,35 +371,60 @@ export default function MainLayout() {
                       </div>
                     </div>
 
-                    {/* Primary Download Banner */}
-                    {auditResult.download_url && (
+                    {/* 4 Export Download Options */}
+                    {auditResult.available_downloads && Object.keys(auditResult.available_downloads).length > 0 && (
                       <div className="audit-download-banner">
-                        <div className="flex items-center gap-3">
-                          <div className="audit-download-icon">
-                            <FileSpreadsheet size={22} className="text-emerald-700" />
-                          </div>
-                          <div>
-                            <strong>{auditResult.export_filename || `Audit Report (${(auditResult.file_format || "excel").toUpperCase()})`}</strong>
-                            <p>Ready for instant download in requested format</p>
-                          </div>
+                        <div>
+                          <strong>Export Audit Report &amp; Extracted Data</strong>
+                          <p>Download in Excel, JSON, XML, or CSV format</p>
                         </div>
-
-                        <div className="flex items-center gap-2">
-                          <a
-                            href={auditResult.download_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn-download-primary"
-                          >
-                            <Download size={14} />
-                            <span>Download {(auditResult.file_format || "excel").toUpperCase()}</span>
-                          </a>
+                        <div className="audit-report-download-buttons-wrapper">
+                          {["excel", "json", "xml", "csv"]
+                            .filter((fmt) => Boolean(auditResult.available_downloads?.[fmt]))
+                            .map((fmt) => (
+                              <a
+                                key={fmt}
+                                href={auditResult.available_downloads![fmt]}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn-download-primary"
+                              >
+                                <Download size={14} />
+                                <span>{fmt.toUpperCase()}</span>
+                              </a>
+                            ))}
                         </div>
                       </div>
                     )}
 
-                    {/* Detailed Findings Table */}
-                    {Array.isArray(auditResult.findings) && auditResult.findings.length > 0 ? (
+                    {/* Detailed Dynamic Findings Table */}
+                    {Array.isArray(auditResult.columns) &&
+                      auditResult.columns.length > 0 &&
+                      Array.isArray(auditResult.rows) &&
+                      auditResult.rows.length > 0 ? (
+                      <div className="audit-table-scroll-container mt-4">
+                        <div className="chat-table-wrapper">
+                          <table className="chat-table">
+                            <thead>
+                              <tr>
+                                {auditResult.columns.map((col, cIdx) => (
+                                  <th key={cIdx}>{col}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {auditResult.rows.map((r, rIdx) => (
+                                <tr key={rIdx}>
+                                  {auditResult.columns!.map((col, cIdx) => (
+                                    <td key={cIdx}>{String(r?.[col] ?? "—")}</td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ) : Array.isArray(auditResult.findings) && auditResult.findings.length > 0 ? (
                       <div className="audit-table-scroll-container mt-4">
                         <div className="placeholder-table">
                           <div className="placeholder-table-header audit-grid-header">
@@ -410,8 +456,8 @@ export default function MainLayout() {
                   <PlaceholderTab
                     icon={<ClipboardCheck size={22} />}
                     title="Audit Report"
-                    description="Run the Auditor Agent to perform document verification and view findings here."
-                    instructions="Example prompt: 'Audit the extracted data against the document and prepare in excel format'"
+                    description="Run an audit to perform document verification and view findings here."
+                    instructions="Extract data from a document first, then click the 'Audit Document' button in chat."
                   />
                 )
               )}
@@ -573,8 +619,7 @@ export default function MainLayout() {
                     <div className="mt-8 pt-6 border-t border-slate-200">
                       <div className="flex items-center justify-between mb-3">
                         <div className="flex items-center gap-2">
-                          <History size={17} className="text-slate-600" />
-                          <h3 className="text-sm font-semibold text-slate-800">
+                          <h3 className="text-sm font-semibold text-slate-800 mt-5">
                             Generated Export History
                           </h3>
                         </div>
@@ -582,7 +627,7 @@ export default function MainLayout() {
                           type="button"
                           onClick={() => void loadExportHistory()}
                           disabled={exportHistoryLoading}
-                          className="text-xs text-slate-500 hover:text-slate-800 flex items-center gap-1.5 transition-colors"
+                          className="text-xs audit-refresh-button"
                         >
                           <RefreshCw
                             size={12}
@@ -739,7 +784,7 @@ export default function MainLayout() {
                     icon={<Download size={22} />}
                     title="Export Reports"
                     description="Download processed document information and audit reports here."
-                    instructions="Trigger an audit by asking the Auditor Agent: 'Audit the extracted data against the document and prepare in excel format'."
+                    instructions="After extraction, click 'Audit Document' in chat to generate Excel, JSON, XML, and CSV exports."
                   />
                 )
               )}

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
@@ -92,8 +92,82 @@ class ExtractionResult(BaseModel):
 
 
 # --------------------------------
-# 3. Auditor Output
+# 3. Orchestrator Audit Routing Selection
 # --------------------------------
+
+class AuditPromptSelection(BaseModel):
+
+    selected_prompt_key: str = Field(
+        ...,
+        description="Exact Prompt Key selected from the JSON auditor prompt catalog"
+    )
+
+    detected_loan_type: str = Field(
+        default="Conventional",
+        description="Detected mortgage loan type (e.g. Conventional, FHA, VA, USDA, Non-QM / DSCR, HELOC, Second Lien)"
+    )
+
+    detected_transaction_type: str = Field(
+        default="Purchase",
+        description="Detected transaction type (e.g. Purchase, Refinance - Cash-Out, Refinance - Rate & Term, VA IRRRL, FHA Streamline)"
+    )
+
+    reasoning: str = Field(
+        default="",
+        description="Brief explanation of why this audit prompt best fits the document and extracted data"
+    )
+
+
+# --------------------------------
+# 4. Auditor Output (Dynamic Prompt-Driven)
+# --------------------------------
+
+class DynamicAuditRow(BaseModel):
+
+    cells: list[str] = Field(
+        ...,
+        description="Ordered column values matching the audit table columns from left to right"
+    )
+
+    status: Literal[
+        "ISSUE",
+        "PASS",
+        "MISSING",
+        "N/A",
+        "REVIEW_REQUIRED"
+    ] = Field(
+        default="REVIEW_REQUIRED",
+        description="Audit row status classification"
+    )
+
+
+class DynamicAuditOutput(BaseModel):
+
+    summary: str = Field(
+        default="",
+        description="Concise summary of the audit execution based on the selected audit prompt"
+    )
+
+    verdict: Literal[
+        "PASSED",
+        "REVIEW_REQUIRED",
+        "EXCEPTIONS_FOUND"
+    ] = Field(
+        default="REVIEW_REQUIRED",
+        description="Overall compliance verdict for the audited loan file"
+    )
+
+    columns: list[str] = Field(
+        ...,
+        min_length=2,
+        description="Exact column headers required by the selected audit prompt from left to right"
+    )
+
+    rows: list[DynamicAuditRow] = Field(
+        default_factory=list,
+        description="Audit output rows evaluated strictly per the selected audit prompt"
+    )
+
 
 class AuditFinding(BaseModel):
 
@@ -119,6 +193,24 @@ class AuditFinding(BaseModel):
 
 
 class AuditResult(BaseModel):
+
+    selected_prompt_key: str | None = None
+
+    selected_prompt_label: str | None = None
+
+    loan_type: str | None = None
+
+    transaction_type: str | None = None
+
+    orchestrator_reasoning: str | None = None
+
+    summary: str | None = None
+
+    verdict: str | None = None
+
+    columns: list[str] = Field(default_factory=list)
+
+    rows: list[dict[str, Any]] = Field(default_factory=list)
 
     total_checks: int = 0
 

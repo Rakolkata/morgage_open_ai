@@ -7,6 +7,7 @@ import MessageInput from "./MessageInput";
 import TypingIndicator from "./TypingIndicator";
 
 import { useChatContext } from "../../context/ChatContext";
+import useChat from "../../hooks/useChat";
 import { agentPrompts } from "../../config/agentPrompts";
 
 export default function ChatWindow() {
@@ -18,6 +19,7 @@ export default function ChatWindow() {
     selectedAgent,
     setInputPrompt,
   } = useChatContext();
+  const { runAuditWorkflow } = useChat();
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -106,6 +108,8 @@ export default function ChatWindow() {
                   agent: message.agent,
                   evidence: message.evidence,
                 }}
+                onRunAudit={() => void runAuditWorkflow()}
+                isAuditing={loading}
               />
             ))}
 

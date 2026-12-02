@@ -70,6 +70,14 @@ export interface AuditFinding {
 }
 
 export interface AuditResultData {
+  selected_prompt_key?: string | null;
+  selected_prompt_label?: string | null;
+  loan_type?: string | null;
+  transaction_type?: string | null;
+  orchestrator_reasoning?: string | null;
+  summary?: string | null;
+  columns?: string[];
+  rows?: Array<Record<string, unknown>>;
   total_checks?: number;
   passed?: number;
   exceptions?: number;

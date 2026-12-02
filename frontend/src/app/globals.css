@@ -1237,6 +1237,7 @@ a {
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
+  margin-left: 10px;
   font-size: 12px;
   font-weight: 500;
   color: var(--secondary);
@@ -2369,17 +2370,54 @@ a {
 .chat-audit-link-secondary {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
   font-size: 12px;
-  font-weight: 500;
-  color: #2563eb;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  transition: color 0.15s ease;
+  font-weight: 600;
+  color: #1e3a8a;
+  text-decoration: none;
+  transition: all 0.15s ease;
 }
 
 .chat-audit-link-secondary:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
   color: #1d4ed8;
+}
+
+.chat-audit-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.chat-run-audit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border: 1px solid var(--primary);
+  border-radius: 9px;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.chat-run-audit-btn:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.chat-run-audit-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* CHAT EXECUTION DETAILS */
@@ -2523,4 +2561,25 @@ a {
   white-space: nowrap;
   color: #334155;
   font-weight: 500;
+}
+
+.audit-report-download-buttons-wrapper {
+  width: 25%;
+  display: flex;
+  justify-content: space-between;
+}
+
+.audit-refresh-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 16px;
+  background: var(--primary);
+  color: #ffffff;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.15s ease;
+  margin-bottom: 10px;
 }

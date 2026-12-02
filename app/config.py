@@ -69,6 +69,7 @@ class Settings:
     pii_redaction: bool = True
 
     # Optional prompt configuration
+    prompts_json: Path = field(default_factory=lambda: ROOT / "app" / "data" / "auditor_prompts.json")
     prompts_xlsx: Path = field(default_factory=lambda: ROOT / "data" / "Post Closing Prompts.xlsx")
     prompt_id_column: str = "Prompt Key (DO NOT EDIT)"
     prompt_text_column: str = "Prompt Text"

@@ -43,6 +43,8 @@ interface ChatMessageProps {
     agent?: string;
     evidence?: unknown;
   };
+  onRunAudit?: () => void;
+  isAuditing?: boolean;
 }
 
 // ------------------------------------
@@ -437,24 +439,71 @@ function getStructuredResponse(content: string) {
     (normalizedResult.missing_fields?.length ?? 0) > 0 ||
     (normalizedResult.warnings?.length ?? 0) > 0;
 
+  const isAuditRouting =
+    Boolean(output?.selected_prompt_key) &&
+    !Array.isArray(output?.rows) &&
+    !Array.isArray(output?.findings) &&
+    (parsed?.selected_agent === "audit_orchestrator" ||
+      Boolean(output?.prompt_text) ||
+      Boolean(output?.detected_loan_type));
+
+  const auditRouting = isAuditRouting
+    ? {
+        selected_prompt_key: String(output?.selected_prompt_key || ""),
+        prompt_label: output?.prompt_label ? String(output.prompt_label) : undefined,
+        detected_loan_type: output?.detected_loan_type
+          ? String(output.detected_loan_type)
+          : undefined,
+        detected_transaction_type: output?.detected_transaction_type
+          ? String(output.detected_transaction_type)
+          : undefined,
+        reasoning: output?.reasoning ? String(output.reasoning) : undefined,
+      }
+    : null;
+
   const isAudit =
-    Boolean(output?.findings) ||
-    typeof output?.total_checks === "number" ||
-    Boolean(output?.verdict) ||
-    Boolean(parsed?.findings) ||
-    typeof parsed?.total_checks === "number" ||
-    parsed?.agent_name === "Auditor Agent" ||
-    output?.agent_name === "Auditor Agent" ||
-    parsed?.selected_agent === "auditor" ||
-    output?.selected_agent === "auditor";
+    !isAuditRouting &&
+    (Array.isArray(output?.rows) ||
+      Array.isArray(parsed?.rows) ||
+      Boolean(output?.findings) ||
+      typeof output?.total_checks === "number" ||
+      Boolean(output?.verdict) ||
+      Boolean(parsed?.findings) ||
+      typeof parsed?.total_checks === "number" ||
+      parsed?.agent_name === "Auditor Agent" ||
+      output?.agent_name === "Auditor Agent" ||
+      parsed?.selected_agent === "auditor" ||
+      output?.selected_agent === "auditor");
 
   const audit = isAudit
     ? {
+        selected_prompt_key:
+          output?.selected_prompt_key ?? parsed?.selected_prompt_key ?? null,
+        selected_prompt_label:
+          output?.selected_prompt_label ?? parsed?.selected_prompt_label ?? null,
+        loan_type: output?.loan_type ?? parsed?.loan_type ?? null,
+        transaction_type:
+          output?.transaction_type ?? parsed?.transaction_type ?? null,
+        orchestrator_reasoning:
+          output?.orchestrator_reasoning ?? parsed?.orchestrator_reasoning ?? null,
+        summary: output?.summary ?? parsed?.summary ?? null,
+        columns: Array.isArray(output?.columns)
+          ? (output.columns as string[])
+          : Array.isArray(parsed?.columns)
+          ? (parsed.columns as string[])
+          : [],
+        rows: Array.isArray(output?.rows)
+          ? (output.rows as Array<Record<string, unknown>>)
+          : Array.isArray(parsed?.rows)
+          ? (parsed.rows as Array<Record<string, unknown>>)
+          : [],
         total_checks:
           typeof output?.total_checks === "number"
             ? output.total_checks
             : typeof parsed?.total_checks === "number"
             ? parsed.total_checks
+            : Array.isArray(output?.rows)
+            ? output.rows.length
             : Array.isArray(output?.findings)
             ? output.findings.length
             : Array.isArray(parsed?.findings)
@@ -505,7 +554,7 @@ function getStructuredResponse(content: string) {
       }
     : null;
 
-  if (!hasPlan && !hasResult && !isAudit) {
+  if (!hasPlan && !hasResult && !isAudit && !isAuditRouting) {
     return null;
   }
 
@@ -516,6 +565,8 @@ function getStructuredResponse(content: string) {
     output,
     isAudit,
     audit,
+    isAuditRouting,
+    auditRouting,
   };
 }
 
@@ -525,6 +576,8 @@ function getStructuredResponse(content: string) {
 
 export default function ChatMessage({
   message,
+  onRunAudit,
+  isAuditing,
 }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
 
@@ -539,6 +592,7 @@ export default function ChatMessage({
   const metadata = structured?.metadata;
   const output = structured?.output;
   const audit = structured?.audit;
+  const auditRouting = structured?.auditRouting;
 
   const extractedFields: ExtractedField[] =
     result?.extracted_fields ?? [];
@@ -654,7 +708,50 @@ export default function ChatMessage({
           {structured ? (
             <div className="space-y-5 text-sm leading-6">
 
-              {/* AUDIT & VERIFICATION REPORT (Simple Chat Format) */}
+              {/* ORCHESTRATOR AUDIT PROMPT ROUTING */}
+              {auditRouting && (
+                <div className="chat-plan-container">
+                  <h3 className="chat-plan-heading">
+                    <FileText size={16} />
+                    Orchestrator Audit Routing
+                  </h3>
+
+                  <p className="chat-plan-task">
+                    <strong>Selected Audit Prompt:</strong>{" "}
+                    <span className="chat-plan-code">
+                      {auditRouting.selected_prompt_key}
+                    </span>
+                  </p>
+
+                  <div className="chat-plan-metadata">
+                    {auditRouting.detected_loan_type && (
+                      <p>
+                        <strong>Loan Type:</strong>{" "}
+                        <span className="chat-plan-code">
+                          {auditRouting.detected_loan_type}
+                        </span>
+                      </p>
+                    )}
+
+                    {auditRouting.detected_transaction_type && (
+                      <p>
+                        <strong>Transaction Type:</strong>{" "}
+                        <span className="chat-plan-code">
+                          {auditRouting.detected_transaction_type}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+
+                  {auditRouting.reasoning && (
+                    <p className="text-slate-600 text-xs mt-1">
+                      <strong>Routing Reason:</strong> {auditRouting.reasoning}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* AUDIT & VERIFICATION REPORT (Dynamic Prompt-Driven Format + 4 Exports) */}
               {audit && (
                 <div className="chat-plan-container">
                   <h3 className="chat-plan-heading">
@@ -662,12 +759,41 @@ export default function ChatMessage({
                     Audit &amp; Verification Report
                   </h3>
 
-                  {audit.verdict && (
+                  {audit.selected_prompt_key && (
                     <p className="chat-plan-task">
-                      <strong>Verdict:</strong>{" "}
+                      <strong>Prompt Applied:</strong>{" "}
                       <span className="chat-plan-code">
-                        {audit.verdict}
+                        {audit.selected_prompt_key}
                       </span>
+                    </p>
+                  )}
+
+                  {(audit.loan_type || audit.transaction_type || audit.verdict) && (
+                    <div className="chat-plan-metadata">
+                      {audit.loan_type && (
+                        <p>
+                          <strong>Loan Type:</strong>{" "}
+                          <span className="chat-plan-code">{audit.loan_type}</span>
+                        </p>
+                      )}
+                      {audit.transaction_type && (
+                        <p>
+                          <strong>Transaction:</strong>{" "}
+                          <span className="chat-plan-code">{audit.transaction_type}</span>
+                        </p>
+                      )}
+                      {audit.verdict && (
+                        <p>
+                          <strong>Verdict:</strong>{" "}
+                          <span className="chat-plan-code">{audit.verdict}</span>
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {audit.summary && (
+                    <p className="text-slate-700 text-sm">
+                      {audit.summary}
                     </p>
                   )}
 
@@ -676,54 +802,40 @@ export default function ChatMessage({
                       <strong>Verification Summary:</strong>
                     </p>
                     <ul className="chat-plan-list">
-                      <li><strong>Total Checks:</strong> {audit.total_checks ?? audit.findings?.length ?? 0}</li>
+                      <li><strong>Total Checks:</strong> {audit.total_checks ?? audit.rows?.length ?? audit.findings?.length ?? 0}</li>
                       <li><strong>Passed:</strong> {audit.passed ?? 0}</li>
-                      <li><strong>Exceptions:</strong> {audit.exceptions ?? 0}</li>
+                      <li><strong>Exceptions / Issues:</strong> {audit.exceptions ?? 0}</li>
                       <li><strong>Missing Evidence:</strong> {audit.missing_evidence ?? 0}</li>
                     </ul>
                   </div>
 
-                  {(downloadUrl || availableDownloads) && (
-                    <div className="chat-plan-group">
-                      <p className="chat-plan-group-title">
-                        <strong>Download Reports:</strong>
-                      </p>
-                      <div className="chat-audit-links">
-                        {downloadUrl && (
-                          <a
-                            href={downloadUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="chat-audit-link-primary"
-                          >
-                            <Download size={13} />
-                            Download {String(downloadFormat).toUpperCase()} Report
-                          </a>
-                        )}
-                        {availableDownloads &&
-                          typeof availableDownloads === "object" &&
-                          Object.entries(availableDownloads).map(
-                            ([fmt, link]) =>
-                              fmt.toLowerCase() !==
-                                String(downloadFormat).toLowerCase() &&
-                              link !== downloadUrl && (
-                                <a
-                                  key={fmt}
-                                  href={String(link)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="chat-audit-link-secondary"
-                                >
-                                  <Download size={12} />
-                                  {fmt.toUpperCase()}
-                                </a>
-                              )
-                          )}
-                      </div>
+                  {/* DYNAMIC PROMPT-DRIVEN AUDIT TABLE */}
+                  {Array.isArray(audit.columns) &&
+                  audit.columns.length > 0 &&
+                  Array.isArray(audit.rows) &&
+                  audit.rows.length > 0 ? (
+                    <div className="chat-table-wrapper mt-2">
+                      <table className="chat-table">
+                        <thead>
+                          <tr>
+                            {audit.columns.map((col: string, cIdx: number) => (
+                              <th key={cIdx}>{col}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {audit.rows.map((row: Record<string, unknown>, rIdx: number) => (
+                            <tr key={rIdx}>
+                              {audit.columns.map((col: string, cIdx: number) => (
+                                <td key={cIdx}>{String(row?.[col] ?? "—")}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
-                  )}
-
-                  {Array.isArray(audit.findings) &&
+                  ) : (
+                    Array.isArray(audit.findings) &&
                     audit.findings.length > 0 &&
                     (audit.exceptions ?? 0) > 0 && (
                       <div className="chat-plan-group">
@@ -740,7 +852,56 @@ export default function ChatMessage({
                             ))}
                         </ul>
                       </div>
-                    )}
+                    )
+                  )}
+
+                  {/* 4 EXPORT OPTIONS (Audit Report + Extracted Data) */}
+                  {(() => {
+                    const order = ["excel", "json", "xml", "csv"];
+                    const dlEntries = order
+                      .filter((fmt) => Boolean(availableDownloads?.[fmt]))
+                      .map((fmt) => [fmt, availableDownloads[fmt]] as const);
+                    const fallbackEntries =
+                      dlEntries.length > 0
+                        ? dlEntries
+                        : Object.entries(availableDownloads || {});
+
+                    if (fallbackEntries.length === 0 && !downloadUrl) return null;
+
+                    return (
+                      <div className="chat-plan-group">
+                        <p className="chat-plan-group-title">
+                          <strong>Export Audit Report &amp; Extracted Data:</strong>
+                        </p>
+                        <div className="chat-audit-links">
+                          {fallbackEntries.length > 0 ? (
+                            fallbackEntries.map(([fmt, link]) => (
+                              <a
+                                key={fmt}
+                                href={String(link)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="chat-audit-link-secondary"
+                              >
+                                <Download size={13} />
+                                {fmt.toUpperCase()}
+                              </a>
+                            ))
+                          ) : downloadUrl ? (
+                            <a
+                              href={downloadUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="chat-audit-link-secondary"
+                            >
+                              <Download size={13} />
+                              {String(downloadFormat).toUpperCase()}
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -949,8 +1110,23 @@ export default function ChatMessage({
                   </section>
                 )}
 
+              {/* AUDIT BUTTON AFTER EXTRACTION */}
+              {!audit && !auditRouting && extractedFields.length > 0 && onRunAudit && (
+                <div className="chat-audit-action-bar">
+                  <button
+                    type="button"
+                    onClick={onRunAudit}
+                    disabled={Boolean(isAuditing)}
+                    className="chat-run-audit-btn"
+                  >
+                    <ClipboardCheck size={15} />
+                    <span>{isAuditing ? "Auditing Document..." : "Audit Document"}</span>
+                  </button>
+                </div>
+              )}
+
               {/* DOWNLOAD SECTION (Non-audit responses) */}
-              {!audit && (downloadUrl || availableDownloads) && (
+              {!audit && (downloadUrl || Object.keys(availableDownloads || {}).length > 0) && (
                 <div className="chat-audit-download-box">
                   <div className="chat-audit-download-title">
                     <Download size={14} />

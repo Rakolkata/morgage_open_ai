@@ -18,6 +18,7 @@ from app.agents import (
 from app.document import extract_text_from_file_bytes
 from app.errors import AppError, http_error
 from app.llm import LLMService, get_llm_service
+from app.prompt_library import get_prompt_by_key, public_prompts, resolve_prompt
 from app.schemas import ChatResponse
 from app.services.export_service import EXPORTS_DIR
 
@@ -75,6 +76,14 @@ async def app_error_handler(request: Request, exc: AppError):
 # ==================================================
 # DOWNLOAD EXPORT ENDPOINT (EXCEL, JSON, XML, CSV)
 # ==================================================
+
+@app.get(
+    "/api/v1/prompts",
+    summary="List auditor prompts stored in JSON prompt library",
+)
+async def list_auditor_prompts():
+    return {"success": True, "prompts": public_prompts()}
+
 
 @app.get(
     "/api/v1/download/{file_name}",
@@ -276,7 +285,56 @@ async def chat(
             )
 
         # --------------------------------------------------
-        # 3. Auditor Agent (with Document & Export Support)
+        # 2b. Orchestrator Audit Prompt Selection
+        # --------------------------------------------------
+        if clean_agent in {"audit_orchestrator", "orchestrator_audit", "audit_select", "select_audit_prompt"}:
+            orchestrator = OrchestratorAgent(llm=llm)
+
+            raw_ext = extra_form.get("extracted_data") or extra_form.get("data")
+            extracted_data_obj = None
+            if raw_ext:
+                if isinstance(raw_ext, str):
+                    try:
+                        extracted_data_obj = json.loads(raw_ext)
+                    except Exception:
+                        extracted_data_obj = raw_ext
+                else:
+                    extracted_data_obj = raw_ext
+
+            doc_content_input = (
+                extracted_doc_text
+                if extracted_doc_text
+                else (extra_form.get("document_content") or extra_form.get("document") or "")
+            )
+
+            selection_info = await orchestrator.select_audit_prompt(
+                document_content=doc_content_input,
+                extracted_data=extracted_data_obj,
+                filename=file_name,
+                user_instruction=prompt,
+            )
+
+            output_dict = {
+                "selected_prompt_key": selection_info.get("prompt_key"),
+                "prompt_label": selection_info.get("prompt_label"),
+                "detected_loan_type": selection_info.get("detected_loan_type") or selection_info.get("loan_type"),
+                "detected_transaction_type": selection_info.get("detected_transaction_type") or selection_info.get("transaction_type"),
+                "reasoning": selection_info.get("reasoning"),
+                "columns": selection_info.get("columns", []),
+                "prompt_text": selection_info.get("prompt_text", ""),
+            }
+
+            return ChatResponse(
+                answer=json.dumps(output_dict, indent=2),
+                model=llm.model,
+                agent_name="Orchestrator Agent",
+                agent_output=output_dict,
+                file_name=file_name,
+                status="success",
+            )
+
+        # --------------------------------------------------
+        # 3. Auditor Agent (Prompt-Driven + 4 Exports)
         # --------------------------------------------------
         if clean_agent in {"auditor", "auditor_agent", "audit"}:
             agent_instance = AuditorAgent(llm=llm)
@@ -313,7 +371,33 @@ async def chat(
                 else (extra_form.get("document_content") or extra_form.get("document") or prompt)
             )
 
-            # Generate frontend-accessible relative URLs (/api/v1/download/{filename})
+            # Check if Orchestrator already chose a prompt key; otherwise run Orchestrator now
+            requested_prompt_key = (
+                extra_form.get("selected_prompt_key")
+                or extra_form.get("audit_prompt_key")
+                or extra_form.get("prompt_key")
+            )
+            if requested_prompt_key:
+                matched = get_prompt_by_key(str(requested_prompt_key)) or resolve_prompt(
+                    selected_key=str(requested_prompt_key),
+                    document_content=doc_content_input,
+                )
+                selected_prompt_info = {
+                    **matched,
+                    "detected_loan_type": extra_form.get("detected_loan_type") or matched.get("loan_type"),
+                    "detected_transaction_type": extra_form.get("detected_transaction_type") or matched.get("transaction_type"),
+                    "reasoning": extra_form.get("orchestrator_reasoning") or f"Routed via Orchestrator prompt '{matched['prompt_key']}'.",
+                }
+            else:
+                logger.info("Auditor: Invoking Orchestrator Agent to select matching audit prompt from JSON library...")
+                orchestrator = OrchestratorAgent(llm=llm)
+                selected_prompt_info = await orchestrator.select_audit_prompt(
+                    document_content=doc_content_input,
+                    extracted_data=extracted_data_obj,
+                    filename=file_name,
+                    user_instruction=prompt,
+                )
+
             base_url = ""
 
             result = await agent_instance.audit(
@@ -321,62 +405,53 @@ async def chat(
                 document_content=doc_content_input,
                 prompt=prompt,
                 file_name=file_name,
-                base_url=base_url
+                base_url=base_url,
+                selected_prompt_info=selected_prompt_info,
             )
             output_dict = result.model_dump()
 
-            # Format comprehensive user answer with direct download links and summary table
-            findings = output_dict.get("findings") or []
-            total = output_dict.get("total_checks", len(findings))
+            # Format dynamic markdown summary + prompt table + JSON block
+            cols = output_dict.get("columns") or []
+            dyn_rows = output_dict.get("rows") or []
+            total = output_dict.get("total_checks", len(dyn_rows))
             passed = output_dict.get("passed", 0)
             exceptions = output_dict.get("exceptions", 0)
             missing = output_dict.get("missing_evidence", 0)
-            fmt = (result.file_format or "excel").upper()
-            dl_url = result.download_url or ""
-            filename_str = result.export_filename or ""
             available_dls = result.available_downloads or {}
 
             ans_lines = [
-                "### 🛡️ Auditor Agent Report",
+                "### Auditor Agent Report",
                 f"**Document:** {file_name or 'Uploaded Document'}",
-                f"**User Prompt / Request:** {prompt}",
+                f"**Selected Audit Prompt:** {output_dict.get('selected_prompt_key') or 'Standard Audit'}",
+                f"**Loan Type:** {output_dict.get('loan_type') or 'General'} | **Transaction:** {output_dict.get('transaction_type') or 'General'}",
                 "",
-                "#### 📊 Verification Summary",
+                "#### Verification Summary",
                 f"- **Total Checks:** {total}",
-                f"- **Passed (MATCH):** {passed}",
-                f"- **Exceptions (MISMATCH):** {exceptions}",
-                f"- **Missing / Incomplete Evidence:** {missing}",
-                f"- **Overall Verdict:** {'✅ PASSED' if exceptions == 0 and passed > 0 else '⚠️ REVIEW REQUIRED'}",
-                "",
-                "#### 📥 Download Audited Data",
-                f"- **Format:** {fmt} file",
-                f"- **File Name:** `{filename_str}`",
-                f"- **Download Link:** [📥 Click Here to Download {fmt} Report]({dl_url})",
-                f"- **Direct Browser URL:** `{dl_url}`",
+                f"- **Passed:** {passed}",
+                f"- **Exceptions / Issues:** {exceptions}",
+                f"- **Missing Evidence:** {missing}",
+                f"- **Overall Verdict:** {output_dict.get('verdict') or 'REVIEW_REQUIRED'}",
                 "",
             ]
 
-            alt_links = []
-            for alt_fmt, alt_url in available_dls.items():
-                alt_links.append(f"[{alt_fmt.upper()} Report]({alt_url})")
+            alt_links = [
+                f"[{alt_fmt.upper()} Report]({alt_url})"
+                for alt_fmt, alt_url in available_dls.items()
+            ]
             if alt_links:
-                ans_lines.append("**All Download Formats Available:** " + " | ".join(alt_links))
+                ans_lines.append("**Export Reports (Audit + Extracted Data):** " + " | ".join(alt_links))
+                ans_lines.append("")
+
+            if cols and dyn_rows:
+                ans_lines.append("#### Audit Results")
+                ans_lines.append("| " + " | ".join(cols) + " |")
+                ans_lines.append("| " + " | ".join([":---"] * len(cols)) + " |")
+                for r in dyn_rows:
+                    vals = [str(r.get(c, "—")).replace("|", "\\|").replace("\n", " ") for c in cols]
+                    ans_lines.append("| " + " | ".join(vals) + " |")
                 ans_lines.append("")
 
             ans_lines.extend([
-                "#### 🔍 Detailed Findings Table",
-                "| Field Path | Status | Extracted Value | Document Value | Page | Explanation |",
-                "| :--- | :--- | :--- | :--- | :---: | :--- |"
-            ])
-
-            for f in findings:
-                status_icon = "✅" if f.get("status") == "MATCH" else ("❌" if f.get("status") == "MISMATCH" else "⚠️")
-                ans_lines.append(
-                    f"| **{f.get('field_path', '')}** | {status_icon} `{f.get('status', '')}` | {f.get('extracted_value') or '—'} | {f.get('document_value') or '—'} | {f.get('page') or '—'} | {f.get('explanation') or '—'} |"
-                )
-
-            ans_lines.extend([
-                "",
                 "```json",
                 json.dumps(output_dict, indent=2),
                 "```"

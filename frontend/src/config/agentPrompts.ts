@@ -4,7 +4,6 @@ export const agentPrompts: Record<string, string[]> = {
   ],
 
   auditor: [
-    "Audit the extracted data against the document and prepare in excel format.",
-    "Audit the extracted data against the document and prepare in json format.",
+    "Audit the extracted data against the document using the appropriate post-closing audit prompt.",
   ],
 };

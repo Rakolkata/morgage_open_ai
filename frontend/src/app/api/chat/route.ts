@@ -36,7 +36,8 @@ async function callFastAPI(
   fileName: string,
   pdfBuffer: Buffer,
   extractionPlan?: unknown,
-  extraData?: unknown
+  extraData?: unknown,
+  extraFormFields?: Record<string, string | undefined | null>
 ) {
   const formData = new FormData();
 
@@ -61,6 +62,14 @@ async function callFastAPI(
 
     formData.append("extracted_data", dataString);
     formData.append("data", dataString);
+  }
+
+  if (extraFormFields) {
+    for (const [k, v] of Object.entries(extraFormFields)) {
+      if (typeof v === "string" && v.trim()) {
+        formData.append(k, v);
+      }
+    }
   }
 
   formData.append(
@@ -215,6 +224,7 @@ export async function POST(request: NextRequest) {
     const supportedAgents = [
       "orchestrator",
       "data_extractor",
+      "audit_orchestrator",
       "auditor",
     ];
 
@@ -618,6 +628,72 @@ export async function POST(request: NextRequest) {
     }
 
     // --------------------------------------------------
+    // 4b. AUDIT ORCHESTRATOR (Prompt Selection)
+    // --------------------------------------------------
+
+    if (selectedAgent === "audit_orchestrator") {
+      console.log("Running Orchestrator Audit Prompt Selection...");
+
+      const clientExtractedData =
+        body.extracted_data ??
+        body.extra_data?.extracted_data ??
+        null;
+
+      let dataToInspect = clientExtractedData;
+
+      if (!dataToInspect && document.extracted_data) {
+        const savedExt = document.extracted_data as any;
+        if (Array.isArray(savedExt?.fields) && savedExt.fields.length > 0) {
+          dataToInspect = { extracted_fields: savedExt.fields };
+        } else if (savedExt?.extraction_result) {
+          dataToInspect = savedExt.extraction_result;
+        } else {
+          dataToInspect = savedExt;
+        }
+      }
+
+      const routeResponse = await callFastAPI(
+        "audit_orchestrator",
+        userMessage,
+        document.filename,
+        pdfBuffer,
+        undefined,
+        dataToInspect
+      );
+
+      const routeOutput = getAgentOutput(routeResponse);
+
+      const responsePayload = {
+        success: true,
+        answer:
+          routeResponse.answer ??
+          JSON.stringify(routeOutput, null, 2),
+        agent_name:
+          routeResponse.agent_name ?? "Orchestrator Agent",
+        agent_output: routeOutput,
+        model: routeResponse.model ?? null,
+        file_name: routeResponse.file_name ?? document.filename,
+        status: routeResponse.status ?? "success",
+        document_id: documentId,
+        conversation_id: conversationId,
+        selected_agent: "audit_orchestrator",
+      };
+
+      const logRes = await logChatInteraction({
+        documentId: String(documentId),
+        conversationId,
+        sessionId,
+        agent: "Orchestrator Agent",
+        message: userMessage,
+        response: JSON.stringify(responsePayload, null, 2),
+      });
+
+      responsePayload.conversation_id = logRes.conversationId || conversationId;
+
+      return NextResponse.json(responsePayload);
+    }
+
+    // --------------------------------------------------
     // 5. AUDITOR
     // --------------------------------------------------
 
@@ -650,7 +726,25 @@ export async function POST(request: NextRequest) {
         document.filename,
         pdfBuffer,
         undefined,
-        dataToAudit
+        dataToAudit,
+        {
+          selected_prompt_key:
+            typeof body.selected_prompt_key === "string"
+              ? body.selected_prompt_key
+              : undefined,
+          detected_loan_type:
+            typeof body.detected_loan_type === "string"
+              ? body.detected_loan_type
+              : undefined,
+          detected_transaction_type:
+            typeof body.detected_transaction_type === "string"
+              ? body.detected_transaction_type
+              : undefined,
+          orchestrator_reasoning:
+            typeof body.orchestrator_reasoning === "string"
+              ? body.orchestrator_reasoning
+              : undefined,
+        }
       );
 
       const auditorOutput = getAgentOutput(
