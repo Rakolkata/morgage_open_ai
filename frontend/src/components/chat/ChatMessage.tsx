@@ -278,8 +278,8 @@ function getStructuredResponse(content: string) {
           (content.includes("Auditor")
             ? "Auditor Agent"
             : content.includes("Extractor")
-            ? "Data Extractor Agent"
-            : "Orchestrator Agent"),
+              ? "Data Extractor Agent"
+              : "Orchestrator Agent"),
         agent_output: embedded,
         model:
           embedded.model ||
@@ -382,8 +382,8 @@ function getStructuredResponse(content: string) {
     parsed.extraction_plan ??
     parsedAnswer?.extraction_plan ??
     (Array.isArray(output.fields_to_extract) ||
-    output.task ||
-    output.instructions
+      output.task ||
+      output.instructions
       ? output
       : {});
 
@@ -449,16 +449,16 @@ function getStructuredResponse(content: string) {
 
   const auditRouting = isAuditRouting
     ? {
-        selected_prompt_key: String(output?.selected_prompt_key || ""),
-        prompt_label: output?.prompt_label ? String(output.prompt_label) : undefined,
-        detected_loan_type: output?.detected_loan_type
-          ? String(output.detected_loan_type)
-          : undefined,
-        detected_transaction_type: output?.detected_transaction_type
-          ? String(output.detected_transaction_type)
-          : undefined,
-        reasoning: output?.reasoning ? String(output.reasoning) : undefined,
-      }
+      selected_prompt_key: String(output?.selected_prompt_key || ""),
+      prompt_label: output?.prompt_label ? String(output.prompt_label) : undefined,
+      detected_loan_type: output?.detected_loan_type
+        ? String(output.detected_loan_type)
+        : undefined,
+      detected_transaction_type: output?.detected_transaction_type
+        ? String(output.detected_transaction_type)
+        : undefined,
+      reasoning: output?.reasoning ? String(output.reasoning) : undefined,
+    }
     : null;
 
   const isAudit =
@@ -477,81 +477,81 @@ function getStructuredResponse(content: string) {
 
   const audit = isAudit
     ? {
-        selected_prompt_key:
-          output?.selected_prompt_key ?? parsed?.selected_prompt_key ?? null,
-        selected_prompt_label:
-          output?.selected_prompt_label ?? parsed?.selected_prompt_label ?? null,
-        loan_type: output?.loan_type ?? parsed?.loan_type ?? null,
-        transaction_type:
-          output?.transaction_type ?? parsed?.transaction_type ?? null,
-        orchestrator_reasoning:
-          output?.orchestrator_reasoning ?? parsed?.orchestrator_reasoning ?? null,
-        summary: output?.summary ?? parsed?.summary ?? null,
-        columns: Array.isArray(output?.columns)
-          ? (output.columns as string[])
-          : Array.isArray(parsed?.columns)
+      selected_prompt_key:
+        output?.selected_prompt_key ?? parsed?.selected_prompt_key ?? null,
+      selected_prompt_label:
+        output?.selected_prompt_label ?? parsed?.selected_prompt_label ?? null,
+      loan_type: output?.loan_type ?? parsed?.loan_type ?? null,
+      transaction_type:
+        output?.transaction_type ?? parsed?.transaction_type ?? null,
+      orchestrator_reasoning:
+        output?.orchestrator_reasoning ?? parsed?.orchestrator_reasoning ?? null,
+      summary: output?.summary ?? parsed?.summary ?? null,
+      columns: Array.isArray(output?.columns)
+        ? (output.columns as string[])
+        : Array.isArray(parsed?.columns)
           ? (parsed.columns as string[])
           : [],
-        rows: Array.isArray(output?.rows)
-          ? (output.rows as Array<Record<string, unknown>>)
-          : Array.isArray(parsed?.rows)
+      rows: Array.isArray(output?.rows)
+        ? (output.rows as Array<Record<string, unknown>>)
+        : Array.isArray(parsed?.rows)
           ? (parsed.rows as Array<Record<string, unknown>>)
           : [],
-        total_checks:
-          typeof output?.total_checks === "number"
-            ? output.total_checks
-            : typeof parsed?.total_checks === "number"
+      total_checks:
+        typeof output?.total_checks === "number"
+          ? output.total_checks
+          : typeof parsed?.total_checks === "number"
             ? parsed.total_checks
             : Array.isArray(output?.rows)
-            ? output.rows.length
-            : Array.isArray(output?.findings)
-            ? output.findings.length
-            : Array.isArray(parsed?.findings)
-            ? parsed.findings.length
-            : undefined,
-        passed:
-          typeof output?.passed === "number"
-            ? output.passed
-            : typeof parsed?.passed === "number"
+              ? output.rows.length
+              : Array.isArray(output?.findings)
+                ? output.findings.length
+                : Array.isArray(parsed?.findings)
+                  ? parsed.findings.length
+                  : undefined,
+      passed:
+        typeof output?.passed === "number"
+          ? output.passed
+          : typeof parsed?.passed === "number"
             ? parsed.passed
             : undefined,
-        exceptions:
-          typeof output?.exceptions === "number"
-            ? output.exceptions
-            : typeof parsed?.exceptions === "number"
+      exceptions:
+        typeof output?.exceptions === "number"
+          ? output.exceptions
+          : typeof parsed?.exceptions === "number"
             ? parsed.exceptions
             : undefined,
-        missing_evidence:
-          typeof output?.missing_evidence === "number"
-            ? output.missing_evidence
-            : typeof parsed?.missing_evidence === "number"
+      missing_evidence:
+        typeof output?.missing_evidence === "number"
+          ? output.missing_evidence
+          : typeof parsed?.missing_evidence === "number"
             ? parsed.missing_evidence
             : undefined,
-        verdict:
-          typeof output?.verdict === "string"
-            ? output.verdict
-            : typeof parsed?.verdict === "string"
+      verdict:
+        typeof output?.verdict === "string"
+          ? output.verdict
+          : typeof parsed?.verdict === "string"
             ? parsed.verdict
             : undefined,
-        findings: Array.isArray(output?.findings)
-          ? output.findings
-          : Array.isArray(parsed?.findings)
+      findings: Array.isArray(output?.findings)
+        ? output.findings
+        : Array.isArray(parsed?.findings)
           ? parsed.findings
           : [],
-        file_format:
-          output?.file_format ??
-          parsed?.file_format ??
-          parsed?.download_format ??
-          "excel",
-        download_url: cleanDownloadUrl(
-          output?.download_url ?? parsed?.download_url ?? null
-        ),
-        export_filename:
-          output?.export_filename ?? parsed?.export_filename ?? null,
-        available_downloads: cleanDownloadsMap(
-          output?.available_downloads || parsed?.available_downloads || {}
-        ),
-      }
+      file_format:
+        output?.file_format ??
+        parsed?.file_format ??
+        parsed?.download_format ??
+        "excel",
+      download_url: cleanDownloadUrl(
+        output?.download_url ?? parsed?.download_url ?? null
+      ),
+      export_filename:
+        output?.export_filename ?? parsed?.export_filename ?? null,
+      available_downloads: cleanDownloadsMap(
+        output?.available_downloads || parsed?.available_downloads || {}
+      ),
+    }
     : null;
 
   if (!hasPlan && !hasResult && !isAudit && !isAuditRouting) {
@@ -682,9 +682,8 @@ export default function ChatMessage({
 
   return (
     <div
-      className={`chat-message ${
-        isUser ? "user" : "assistant"
-      }`}
+      className={`chat-message ${isUser ? "user" : "assistant"
+        }`}
     >
       <div className="message-avatar">
         {isUser ? <User size={18} /> : <Bot size={19} />}
@@ -811,9 +810,9 @@ export default function ChatMessage({
 
                   {/* DYNAMIC PROMPT-DRIVEN AUDIT TABLE */}
                   {Array.isArray(audit.columns) &&
-                  audit.columns.length > 0 &&
-                  Array.isArray(audit.rows) &&
-                  audit.rows.length > 0 ? (
+                    audit.columns.length > 0 &&
+                    Array.isArray(audit.rows) &&
+                    audit.rows.length > 0 ? (
                     <div className="chat-table-wrapper mt-2">
                       <table className="chat-table">
                         <thead>
@@ -855,18 +854,14 @@ export default function ChatMessage({
                     )
                   )}
 
-                  {/* 4 EXPORT OPTIONS (Audit Report + Extracted Data) */}
+                  {/* EXCEL EXPORT OPTION (Audit Report + Extracted Data) */}
                   {(() => {
-                    const order = ["excel", "json", "xml", "csv"];
-                    const dlEntries = order
-                      .filter((fmt) => Boolean(availableDownloads?.[fmt]))
-                      .map((fmt) => [fmt, availableDownloads[fmt]] as const);
-                    const fallbackEntries =
-                      dlEntries.length > 0
-                        ? dlEntries
-                        : Object.entries(availableDownloads || {});
+                    const excelUrl =
+                      availableDownloads?.excel ||
+                      (String(downloadFormat).toLowerCase() === "excel" ? downloadUrl : "") ||
+                      (downloadUrl?.toLowerCase().endsWith(".xlsx") ? downloadUrl : "");
 
-                    if (fallbackEntries.length === 0 && !downloadUrl) return null;
+                    if (!excelUrl) return null;
 
                     return (
                       <div className="chat-plan-group">
@@ -874,30 +869,15 @@ export default function ChatMessage({
                           <strong>Export Audit Report &amp; Extracted Data:</strong>
                         </p>
                         <div className="chat-audit-links">
-                          {fallbackEntries.length > 0 ? (
-                            fallbackEntries.map(([fmt, link]) => (
-                              <a
-                                key={fmt}
-                                href={String(link)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="chat-audit-link-secondary"
-                              >
-                                <Download size={13} />
-                                {fmt.toUpperCase()}
-                              </a>
-                            ))
-                          ) : downloadUrl ? (
-                            <a
-                              href={downloadUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="chat-audit-link-secondary"
-                            >
-                              <Download size={13} />
-                              {String(downloadFormat).toUpperCase()}
-                            </a>
-                          ) : null}
+                          <a
+                            href={String(excelUrl)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="chat-audit-link-secondary"
+                          >
+                            <Download size={13} />
+                            Download Report
+                          </a>
                         </div>
                       </div>
                     );
@@ -989,7 +969,7 @@ export default function ChatMessage({
                             field.value !== undefined &&
                             String(field.value).trim() !== "" &&
                             String(field.value).toLowerCase() !==
-                              "not supplied";
+                            "not supplied";
 
                           return (
                             <tr
@@ -1020,49 +1000,49 @@ export default function ChatMessage({
               {extractedFields.some(
                 (field) => field.source_text
               ) && (
-                <div className="chat-table-wrapper">
-                  <table className="chat-table chat-table-evidence">
-                    <thead>
-                      <tr>
-                        <th className="chat-col-field">FIELD</th>
-                        <th className="chat-col-source">SOURCE TEXT</th>
-                        <th className="chat-col-page">PAGE</th>
-                        <th className="chat-col-confidence">CONFIDENCE</th>
-                      </tr>
-                    </thead>
+                  <div className="chat-table-wrapper">
+                    <table className="chat-table chat-table-evidence">
+                      <thead>
+                        <tr>
+                          <th className="chat-col-field">FIELD</th>
+                          <th className="chat-col-source">SOURCE TEXT</th>
+                          <th className="chat-col-page">PAGE</th>
+                          <th className="chat-col-confidence">CONFIDENCE</th>
+                        </tr>
+                      </thead>
 
-                    <tbody>
-                      {extractedFields
-                        .filter(
-                          (field) => field.source_text
-                        )
-                        .map((field, index) => (
-                          <tr key={index}>
-                            <td className="chat-col-field">
-                              {field.field_path}
-                            </td>
+                      <tbody>
+                        {extractedFields
+                          .filter(
+                            (field) => field.source_text
+                          )
+                          .map((field, index) => (
+                            <tr key={index}>
+                              <td className="chat-col-field">
+                                {field.field_path}
+                              </td>
 
-                            <td className="chat-col-source">
-                              {field.source_text}
-                            </td>
+                              <td className="chat-col-source">
+                                {field.source_text}
+                              </td>
 
-                            <td className="chat-col-page">
-                              {field.page ?? "—"}
-                            </td>
+                              <td className="chat-col-page">
+                                {field.page ?? "—"}
+                              </td>
 
-                            <td className="chat-col-confidence">
-                              {typeof field.confidence === "number"
-                                ? `${(
+                              <td className="chat-col-confidence">
+                                {typeof field.confidence === "number"
+                                  ? `${(
                                     field.confidence * 100
                                   ).toFixed(0)}%`
-                                : "—"}
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                                  : "—"}
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
 
               {/* MISSING FIELDS */}
 
@@ -1125,44 +1105,35 @@ export default function ChatMessage({
                 </div>
               )}
 
-              {/* DOWNLOAD SECTION (Non-audit responses) */}
-              {!audit && (downloadUrl || Object.keys(availableDownloads || {}).length > 0) && (
-                <div className="chat-audit-download-box">
-                  <div className="chat-audit-download-title">
-                    <Download size={14} />
-                    <span>Download Extracted Data</span>
-                  </div>
-                  <div className="chat-audit-btn-group">
-                    {downloadUrl && (
+              {/* DOWNLOAD SECTION (Non-audit responses - Excel only) */}
+              {!audit && (() => {
+                const excelUrl =
+                  availableDownloads?.excel ||
+                  (String(downloadFormat).toLowerCase() === "excel" ? downloadUrl : "") ||
+                  (downloadUrl?.toLowerCase().endsWith(".xlsx") ? downloadUrl : "");
+
+                if (!excelUrl) return null;
+
+                return (
+                  <div className="chat-audit-download-box">
+                    <div className="chat-audit-download-title">
+                      <Download size={14} />
+                      <span>Download Excel Report</span>
+                    </div>
+                    <div className="chat-audit-btn-group">
                       <a
-                        href={downloadUrl}
+                        href={excelUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="chat-audit-btn primary"
                       >
                         <Download size={13} />
-                        <span>Download {String(downloadFormat).toUpperCase()}</span>
+                        <span>Download Excel (.xlsx)</span>
                       </a>
-                    )}
-                    {availableDownloads &&
-                      Object.entries(availableDownloads).map(
-                        ([formatKey, urlStr]) =>
-                          urlStr !== downloadUrl && (
-                            <a
-                              key={formatKey}
-                              href={String(urlStr)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="chat-audit-btn secondary"
-                            >
-                              <Download size={12} />
-                              <span>{formatKey.toUpperCase()}</span>
-                            </a>
-                          )
-                      )}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* RESPONSE DETAILS */}
               {(model || fileName || status || documentId) && (
@@ -1223,12 +1194,17 @@ export default function ChatMessage({
                     parsedFallback.available_downloads ||
                     nestedAnswer?.available_downloads;
 
+                  const fallbackExcelUrl =
+                    availDls?.excel ||
+                    (String(dlFormat).toLowerCase() === "excel" ? dlUrl : "") ||
+                    (typeof dlUrl === "string" && dlUrl.toLowerCase().endsWith(".xlsx") ? dlUrl : "");
+
                   const readableData =
                     nestedAnswer ?? parsedFallback;
 
                   return (
                     <div className="space-y-3">
-                      {(dlUrl || availDls) && (
+                      {fallbackExcelUrl && (
                         <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-4 mb-2">
                           <div className="flex items-center gap-2 mb-2">
                             <Download size={18} className="text-blue-600" />
@@ -1237,34 +1213,15 @@ export default function ChatMessage({
                             </h4>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
-                            {dlUrl && (
-                              <a
-                                href={dlUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition"
-                              >
-                                <Download size={13} />
-                                Download {String(dlFormat).toUpperCase()}
-                              </a>
-                            )}
-                            {availDls &&
-                              typeof availDls === "object" &&
-                              Object.entries(availDls).map(
-                                ([fmtKey, uStr]) =>
-                                  uStr !== dlUrl && (
-                                    <a
-                                      key={fmtKey}
-                                      href={String(uStr)}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-blue-300 text-blue-900 text-xs font-medium hover:bg-blue-50 transition"
-                                    >
-                                      <Download size={13} />
-                                      {fmtKey.toUpperCase()}
-                                    </a>
-                                  )
-                              )}
+                            <a
+                              href={fallbackExcelUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition"
+                            >
+                              <Download size={13} />
+                              Download Excel (.xlsx)
+                            </a>
                           </div>
                         </div>
                       )}
@@ -1287,12 +1244,12 @@ export default function ChatMessage({
 
                       {(parsedFallback.file_name ||
                         parsedFallback.filename) && (
-                        <p>
-                          <strong>File:</strong>{" "}
-                          {parsedFallback.file_name ??
-                            parsedFallback.filename}
-                        </p>
-                      )}
+                          <p>
+                            <strong>File:</strong>{" "}
+                            {parsedFallback.file_name ??
+                              parsedFallback.filename}
+                          </p>
+                        )}
 
                       {parsedFallback.status && (
                         <p>

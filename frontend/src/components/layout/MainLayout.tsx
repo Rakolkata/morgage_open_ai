@@ -14,7 +14,6 @@ import {
   Clock3,
   RefreshCw,
   FileSpreadsheet,
-  FileCode,
   History,
 } from "lucide-react";
 
@@ -67,7 +66,12 @@ export default function MainLayout() {
       const res = await fetch(url, { cache: "no-store" });
       const data = await res.json();
       if (data.success && Array.isArray(data.exports)) {
-        setExportHistory(data.exports);
+        const excelOnly = data.exports.filter(
+          (item: ExportHistoryItem) =>
+            item.file_format?.toLowerCase() === "excel" ||
+            item.file_name?.toLowerCase().endsWith(".xlsx")
+        );
+        setExportHistory(excelOnly);
       }
     } catch (err) {
       console.error("Failed to load export history:", err);
@@ -134,20 +138,6 @@ export default function MainLayout() {
 
         <div className="workspace-content">
           <section className="workspace-main">
-            <div className="workspace-heading">
-              <div className="workspace-heading-icon">
-                <Layers3 size={23} />
-              </div>
-
-              <div>
-                <h1>Mortgage Audit Workspace</h1>
-                <p>
-                  Review loan documents, extracted information and
-                  post-closing audit results.
-                </p>
-              </div>
-            </div>
-
             <div className="workspace-tabs">
               {tabs.map((tab) => {
                 const Icon = tab.icon;
@@ -172,12 +162,7 @@ export default function MainLayout() {
 
               {activeTab === "Extracted Data" && (
                 <section className="workspace-placeholder">
-                  <div className="placeholder-icon">
-                    <Table2 size={22} />
-                  </div>
-
                   <h2>Extracted Data</h2>
-
                   <p>
                     Review the information extracted from your selected
                     document.
@@ -371,31 +356,38 @@ export default function MainLayout() {
                       </div>
                     </div>
 
-                    {/* 4 Export Download Options */}
-                    {auditResult.available_downloads && Object.keys(auditResult.available_downloads).length > 0 && (
-                      <div className="audit-download-banner">
-                        <div>
-                          <strong>Export Audit Report &amp; Extracted Data</strong>
-                          <p>Download in Excel, JSON, XML, or CSV format</p>
+                    {/* Excel Export Download Option */}
+                    {(() => {
+                      const excelUrl =
+                        auditResult.available_downloads?.excel ||
+                        (auditResult.file_format === "excel"
+                          ? auditResult.download_url
+                          : null) ||
+                        (auditResult.download_url?.toLowerCase().endsWith(".xlsx")
+                          ? auditResult.download_url
+                          : null);
+
+                      if (!excelUrl) return null;
+
+                      return (
+                        <div className="audit-download-banner">
+                          <div>
+                            <strong>Export Audit Report &amp; Extracted Data</strong>
+                          </div>
+                          <div className="audit-report-download-buttons-wrapper">
+                            <a
+                              href={excelUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-download-primary"
+                            >
+                              <Download size={14} />
+                              <span>Download audit report and extraction</span>
+                            </a>
+                          </div>
                         </div>
-                        <div className="audit-report-download-buttons-wrapper">
-                          {["excel", "json", "xml", "csv"]
-                            .filter((fmt) => Boolean(auditResult.available_downloads?.[fmt]))
-                            .map((fmt) => (
-                              <a
-                                key={fmt}
-                                href={auditResult.available_downloads![fmt]}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="btn-download-primary"
-                              >
-                                <Download size={14} />
-                                <span>{fmt.toUpperCase()}</span>
-                              </a>
-                            ))}
-                        </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Detailed Dynamic Findings Table */}
                     {Array.isArray(auditResult.columns) &&
@@ -463,330 +455,63 @@ export default function MainLayout() {
               )}
 
               {activeTab === "Export Reports" && (
-                auditResult ? (
-                  <section className="workspace-placeholder extracted-data-panel">
-                    <div className="extracted-data-header">
+                auditResult &&
+                <section className="workspace-placeholder extracted-data-panel">
+                  <div className="extracted-data-header">
+                    <div>
+                      <h2>Export Reports & Downloads</h2>
+                      <p>
+                        Download audited reports and extracted data for{" "}
+                        <strong>{documentName}</strong>
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void refreshExtractedData()}
+                      disabled={extractedDataLoading}
+                      className="extracted-refresh-btn"
+                      title="Refresh export reports"
+                    >
+                      <RefreshCw
+                        size={14}
+                        className={extractedDataLoading ? "animate-spin" : ""}
+                      />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+
+                  {/* Excel Card */}
+                  <div className="export-card">
+                    <div className="export-card-header">
+                      <div className="export-card-icon excel">
+                        <FileSpreadsheet size={24} />
+                      </div>
                       <div>
-                        <h2>Export Reports & Downloads</h2>
-                        <p>
-                          Download audited reports and extracted data for{" "}
-                          <strong>{documentName}</strong>
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => void refreshExtractedData()}
-                        disabled={extractedDataLoading}
-                        className="extracted-refresh-btn"
-                        title="Refresh export reports"
-                      >
-                        <RefreshCw
-                          size={14}
-                          className={extractedDataLoading ? "animate-spin" : ""}
-                        />
-                        <span>Refresh</span>
-                      </button>
-                    </div>
-
-                    <div className="export-cards-grid">
-                      {/* Excel Card */}
-                      <div className="export-card">
-                        <div className="export-card-header">
-                          <div className="export-card-icon excel">
-                            <FileSpreadsheet size={24} />
-                          </div>
-                          <div>
-                            <h3>Excel</h3>
-                            <span>.XLSX Format</span>
-                          </div>
-                        </div>
-                        <p className="export-card-desc">
-                          Full multi-tab audit workbook including verification summary, discrepancy analysis, and field evidence.
-                        </p>
-                        <div className="export-card-footer">
-                          {auditResult?.available_downloads?.excel || (auditResult?.file_format === "excel" ? auditResult?.download_url : null) ? (
-                            <a
-                              href={auditResult?.available_downloads?.excel || auditResult?.download_url!}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn-card-download"
-                            >
-                              <Download size={14} />
-                              <span>Download Excel (.xlsx)</span>
-                            </a>
-                          ) : (
-                            <span className="export-status-badge">Available via Auditor</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* JSON Card */}
-                      <div className="export-card">
-                        <div className="export-card-header">
-                          <div className="export-card-icon json">
-                            <FileCode size={24} />
-                          </div>
-                          <div>
-                            <h3>JSON</h3>
-                            <span>.JSON Format</span>
-                          </div>
-                        </div>
-                        <p className="export-card-desc">
-                          Standardized machine-readable audit report with structured findings, confidence levels, and metadata.
-                        </p>
-                        <div className="export-card-footer">
-                          {auditResult?.available_downloads?.json || (auditResult?.file_format === "json" ? auditResult?.download_url : null) ? (
-                            <a
-                              href={auditResult?.available_downloads?.json || auditResult?.download_url!}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn-card-download"
-                            >
-                              <Download size={14} />
-                              <span>Download JSON (.json)</span>
-                            </a>
-                          ) : (
-                            <span className="export-status-badge">Available via Auditor</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* XML Card */}
-                      <div className="export-card">
-                        <div className="export-card-header">
-                          <div className="export-card-icon xml">
-                            <FileCode size={24} />
-                          </div>
-                          <div>
-                            <h3>XML</h3>
-                            <span>.XML Format</span>
-                          </div>
-                        </div>
-                        <p className="export-card-desc">
-                          Mortgage standard XML structure ready for downstream underwriting and servicing ingestion.
-                        </p>
-                        <div className="export-card-footer">
-                          {auditResult?.available_downloads?.xml || (auditResult?.file_format === "xml" ? auditResult?.download_url : null) ? (
-                            <a
-                              href={auditResult?.available_downloads?.xml || auditResult?.download_url!}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn-card-download"
-                            >
-                              <Download size={14} />
-                              <span>Download XML (.xml)</span>
-                            </a>
-                          ) : (
-                            <span className="export-status-badge">Available via Auditor</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* CSV Card */}
-                      <div className="export-card">
-                        <div className="export-card-header">
-                          <div className="export-card-icon csv">
-                            <Table2 size={24} />
-                          </div>
-                          <div>
-                            <h3>CSV</h3>
-                            <span>.CSV Format</span>
-                          </div>
-                        </div>
-                        <p className="export-card-desc">
-                          Tabular flat-file export of discrepancies and field statuses for spreadsheet review and data warehousing.
-                        </p>
-                        <div className="export-card-footer">
-                          {auditResult?.available_downloads?.csv || (auditResult?.file_format === "csv" ? auditResult?.download_url : null) ? (
-                            <a
-                              href={auditResult?.available_downloads?.csv || auditResult?.download_url!}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn-card-download"
-                            >
-                              <Download size={14} />
-                              <span>Download CSV (.csv)</span>
-                            </a>
-                          ) : (
-                            <span className="export-status-badge">Available via Auditor</span>
-                          )}
-                        </div>
+                        <h3>Excel</h3>
+                        <span>.XLSX Format</span>
                       </div>
                     </div>
-
-                    {/* Generated Export History Table from Database */}
-                    <div className="mt-8 pt-6 border-t border-slate-200">
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-sm font-semibold text-slate-800 mt-5">
-                            Generated Export History
-                          </h3>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void loadExportHistory()}
-                          disabled={exportHistoryLoading}
-                          className="text-xs audit-refresh-button"
+                    <p className="export-card-desc">
+                      Full multi-tab audit workbook including verification summary, discrepancy analysis, and field evidence.
+                    </p>
+                    <div className="export-card-footer">
+                      {auditResult?.available_downloads?.excel || (auditResult?.file_format === "excel" ? auditResult?.download_url : null) ? (
+                        <a
+                          href={auditResult?.available_downloads?.excel || auditResult?.download_url!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-card-download"
                         >
-                          <RefreshCw
-                            size={12}
-                            className={exportHistoryLoading ? "animate-spin" : ""}
-                          />
-                          <span>Refresh History</span>
-                        </button>
-                      </div>
-
-                      {exportHistory.length > 0 ? (
-                        <div className="audit-table-scroll-container">
-                          <div className="placeholder-table">
-                            <div
-                              className="placeholder-table-header"
-                              style={{ display: "grid", gridTemplateColumns: "1.8fr 0.8fr 1.2fr 0.8fr 1fr", minWidth: "680px" }}
-                            >
-                              <span>File Name</span>
-                              <span>Format</span>
-                              <span>Created At</span>
-                              <span>Size</span>
-                              <span>Action</span>
-                            </div>
-
-                            {exportHistory.map((item) => (
-                              <div
-                                key={item.id}
-                                className="placeholder-table-row"
-                                style={{ display: "grid", gridTemplateColumns: "1.8fr 0.8fr 1.2fr 0.8fr 1fr", minWidth: "680px" }}
-                              >
-                                <span className="font-medium text-slate-800 truncate" title={item.file_name}>
-                                  {item.file_name}
-                                </span>
-                                <span className="text-slate-600 uppercase text-xs font-semibold">
-                                  {item.file_format}
-                                </span>
-                                <span className="text-slate-500 text-xs">
-                                  {item.created_at
-                                    ? new Date(item.created_at).toLocaleString()
-                                    : "—"}
-                                </span>
-                                <span className="text-slate-500 text-xs">
-                                  {item.file_size
-                                    ? `${(item.file_size / 1024).toFixed(1)} KB`
-                                    : "—"}
-                                </span>
-                                <span>
-                                  <a
-                                    href={item.download_url}
-                                    download={item.file_name}
-                                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
-                                  >
-                                    <Download size={13} />
-                                    Download
-                                  </a>
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
+                          <Download size={14} />
+                          <span>Download Excel (.xlsx)</span>
+                        </a>
                       ) : (
-                        <p className="text-xs text-slate-500 italic py-2">
-                          No export history recorded in database yet.
-                        </p>
+                        <span className="export-status-badge">Available via Auditor</span>
                       )}
                     </div>
-                  </section>
-                ) : exportHistory.length > 0 ? (
-                  <section className="workspace-placeholder extracted-data-panel">
-                    <div className="extracted-data-header">
-                      <div>
-                        <h2>Export Reports & Downloads</h2>
-                        <p>
-                          Download audited reports and extracted data for{" "}
-                          <strong>{documentName}</strong>
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => void loadExportHistory()}
-                        disabled={exportHistoryLoading}
-                        className="extracted-refresh-btn"
-                        title="Refresh export reports"
-                      >
-                        <RefreshCw
-                          size={14}
-                          className={exportHistoryLoading ? "animate-spin" : ""}
-                        />
-                        <span>Refresh</span>
-                      </button>
-                    </div>
-
-                    <div className="mt-4">
-                      <div className="flex items-center gap-2 mb-3">
-                        <History size={17} className="text-slate-600" />
-                        <h3 className="text-sm font-semibold text-slate-800">
-                          Generated Export History
-                        </h3>
-                      </div>
-
-                      <div className="audit-table-scroll-container">
-                        <div className="placeholder-table">
-                          <div
-                            className="placeholder-table-header"
-                            style={{ display: "grid", gridTemplateColumns: "1.8fr 0.8fr 1.2fr 0.8fr 1fr", minWidth: "680px" }}
-                          >
-                            <span>File Name</span>
-                            <span>Format</span>
-                            <span>Created At</span>
-                            <span>Size</span>
-                            <span>Action</span>
-                          </div>
-
-                          {exportHistory.map((item) => (
-                            <div
-                              key={item.id}
-                              className="placeholder-table-row"
-                              style={{ display: "grid", gridTemplateColumns: "1.8fr 0.8fr 1.2fr 0.8fr 1fr", minWidth: "680px" }}
-                            >
-                              <span className="font-medium text-slate-800 truncate" title={item.file_name}>
-                                {item.file_name}
-                              </span>
-                              <span className="text-slate-600 uppercase text-xs font-semibold">
-                                {item.file_format}
-                              </span>
-                              <span className="text-slate-500 text-xs">
-                                {item.created_at
-                                  ? new Date(item.created_at).toLocaleString()
-                                  : "—"}
-                              </span>
-                              <span className="text-slate-500 text-xs">
-                                {item.file_size
-                                  ? `${(item.file_size / 1024).toFixed(1)} KB`
-                                  : "—"}
-                              </span>
-                              <span>
-                                <a
-                                  href={item.download_url}
-                                  download={item.file_name}
-                                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
-                                >
-                                  <Download size={13} />
-                                  Download
-                                </a>
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-                ) : (
-                  <PlaceholderTab
-                    icon={<Download size={22} />}
-                    title="Export Reports"
-                    description="Download processed document information and audit reports here."
-                    instructions="After extraction, click 'Audit Document' in chat to generate Excel, JSON, XML, and CSV exports."
-                  />
-                )
+                  </div>
+                </section>
               )}
             </div>
           </section>

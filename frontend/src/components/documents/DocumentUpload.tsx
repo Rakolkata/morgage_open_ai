@@ -118,9 +118,8 @@ export default function DocumentUpload() {
       {/* 1. DROPZONE (when no file is selected and no document is uploaded) */}
       {!documentInfo && !selectedFile && (
         <div
-          className={`upload-dropzone ${
-            dragging ? "dragging" : ""
-          } ${loading ? "uploading" : ""}`}
+          className={`upload-dropzone ${dragging ? "dragging" : ""
+            } ${loading ? "uploading" : ""}`}
           onClick={handleDropzoneClick}
           onDragOver={(event) => {
             event.preventDefault();
@@ -199,20 +198,6 @@ export default function DocumentUpload() {
               {documentInfo.page_count || documentInfo.pageCount
                 ? `${documentInfo.page_count || documentInfo.pageCount} pages`
                 : "PDF document"}
-            </span>
-
-            {documentInfo.storage_path && (
-              <span
-                className="text-[11px] text-slate-500 truncate max-w-sm block font-mono bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 mt-0.5"
-                title={documentInfo.storage_path}
-              >
-                📁 {documentInfo.storage_path}
-              </span>
-            )}
-
-            <span className="uploaded-status">
-              <CheckCircle2 size={13} />
-              Saved to uploads &amp; database
             </span>
           </div>
 
