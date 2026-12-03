@@ -3,8 +3,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import fs from "fs/promises";
 import path from "path";
+import { Agent, fetch as undiciFetch, FormData as UndiciFormData } from "undici";
 import { getUploadDir, getExportsDir } from "@/lib/paths";
 import { logChatInteraction } from "@/lib/chatLogger";
+
+// Disable Undici's default 5-minute headersTimeout / bodyTimeout so long-running LLM requests wait until completion
+const fastApiAgent = new Agent({
+  headersTimeout: 0,
+  bodyTimeout: 0,
+  connectTimeout: 60_000,
+});
+
+const FASTAPI_TIMEOUT_MS = 3_600_000; // 60 minutes
 
 function toFrontendDownloadUrl(rawUrl: unknown): string {
   if (typeof rawUrl !== "string" || !rawUrl.trim()) return "";
@@ -17,7 +27,7 @@ function toFrontendDownloadUrl(rawUrl: unknown): string {
 }
 
 export const runtime = "nodejs";
-export const maxDuration = 600;
+export const maxDuration = 3600;
 
 const FASTAPI_URL = (
   process.env.FASTAPI_URL || "http://127.0.0.1:8000"
@@ -39,7 +49,7 @@ async function callFastAPI(
   extraData?: unknown,
   extraFormFields?: Record<string, string | undefined | null>
 ) {
-  const formData = new FormData();
+  const formData = new UndiciFormData();
 
   formData.append("msg", message);
   formData.append("agent", agentName);
@@ -81,13 +91,14 @@ async function callFastAPI(
   );
 
   let targetUrl = `${FASTAPI_URL}/api/v1/chat`;
-  let response: Response;
+  let response;
 
   try {
-    response = await fetch(targetUrl, {
+    response = await undiciFetch(targetUrl, {
       method: "POST",
       body: formData,
-      signal: AbortSignal.timeout(600000),
+      dispatcher: fastApiAgent,
+      signal: AbortSignal.timeout(FASTAPI_TIMEOUT_MS),
     });
   } catch (fetchErr: any) {
     if (
@@ -97,10 +108,11 @@ async function callFastAPI(
     ) {
       console.warn("FASTAPI SSL MISMATCH: Retrying request over HTTP...");
       targetUrl = targetUrl.replace("https://", "http://");
-      response = await fetch(targetUrl, {
+      response = await undiciFetch(targetUrl, {
         method: "POST",
         body: formData,
-        signal: AbortSignal.timeout(600000),
+        dispatcher: fastApiAgent,
+        signal: AbortSignal.timeout(FASTAPI_TIMEOUT_MS),
       });
     } else {
       throw fetchErr;
