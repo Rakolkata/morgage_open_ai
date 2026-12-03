@@ -497,7 +497,7 @@ export default function MainLayout() {
                             <FileSpreadsheet size={24} />
                           </div>
                           <div>
-                            <h3>Excel Report</h3>
+                            <h3>Excel</h3>
                             <span>.XLSX Format</span>
                           </div>
                         </div>
@@ -528,7 +528,7 @@ export default function MainLayout() {
                             <FileCode size={24} />
                           </div>
                           <div>
-                            <h3>JSON Export</h3>
+                            <h3>JSON</h3>
                             <span>.JSON Format</span>
                           </div>
                         </div>
@@ -559,7 +559,7 @@ export default function MainLayout() {
                             <FileCode size={24} />
                           </div>
                           <div>
-                            <h3>XML / MISMO</h3>
+                            <h3>XML</h3>
                             <span>.XML Format</span>
                           </div>
                         </div>
@@ -590,7 +590,7 @@ export default function MainLayout() {
                             <Table2 size={24} />
                           </div>
                           <div>
-                            <h3>CSV Summary</h3>
+                            <h3>CSV</h3>
                             <span>.CSV Format</span>
                           </div>
                         </div>

@@ -12,6 +12,50 @@ from app.prompt_library import format_prompt_catalog_for_orchestrator, resolve_p
 logger = logging.getLogger(__name__)
 
 
+def _sample_document_for_orchestrator(document_content: str, max_chars: int = 8000) -> str:
+    """
+    Build a representative preview across pages when a PDF is large so the Orchestrator
+    can inspect headings and fields from early, middle, and late pages rather than only page 1.
+    """
+    text = (document_content or "").strip()
+    if len(text) <= max_chars:
+        return text
+
+    pages = [p.strip() for p in text.split("--- PAGE ") if p.strip()]
+    if len(pages) <= 1:
+        half = max_chars // 2 - 40
+        return (
+            text[:half]
+            + "\n\n[... middle of document omitted for brevity ...]\n\n"
+            + text[-half:]
+        )
+
+    # Re-attach prefix and sample pages evenly (always keeping first and last)
+    page_blocks = [f"--- PAGE {p}" for p in pages]
+    if len(page_blocks) <= 4:
+        per_page = max_chars // len(page_blocks)
+        return "\n\n".join(b[:per_page] for b in page_blocks)
+
+    indices = sorted(
+        {
+            0,
+            1,
+            len(page_blocks) // 3,
+            (2 * len(page_blocks)) // 3,
+            len(page_blocks) - 1,
+        }
+    )
+    budget_per_page = max(800, max_chars // len(indices))
+    sampled = []
+    for idx in indices:
+        blk = page_blocks[idx]
+        if len(blk) > budget_per_page:
+            blk = blk[:budget_per_page] + "\n[... page truncated ...]"
+        sampled.append(blk)
+
+    return "\n\n".join(sampled)
+
+
 class OrchestratorAgent(BaseAgent):
 
     def __init__(self, llm: LLMClient | Any = None):
@@ -19,32 +63,27 @@ class OrchestratorAgent(BaseAgent):
         system_prompt = """
 You are the Orchestrator Agent of an intelligent mortgage document processing system.
 
-Your responsibility is to analyze mortgage documents and user guidelines, classify the document, and prepare a concrete, structured ExtractionPlan.
+Your responsibility is to carefully inspect the ACTUAL uploaded document content and user guideline, identify what specific type of document it is, and design a tailored, document-specific ExtractionPlan.
 
-You MUST follow these rules:
-1. 'document_types': Identify one or more document types from ['LE', 'CD', '1003', 'OTHER'].
-   - If the document is a Closing Disclosure, Closing Package, Settlement Statement, or Loan Detail Report with closing terms, classify as ['CD'].
-   - If it is a Loan Estimate, classify as ['LE'].
-   - If it is a 1003 Uniform Residential Loan Application, classify as ['1003'].
-   - For other mortgage documents, classify as ['OTHER'].
-   Must contain at least 1 document type.
-2. 'schema_name': Choose the primary matching schema name from the provided available_schemas (e.g. 'CD', 'LE', '1003', or 'OTHER').
-3. 'fields_to_extract': List the key financial and borrower fields that must be extracted from the document.
-   Typical fields for mortgage documents include:
-   - "Borrower Full Name"
-   - "Property Address"
-   - "Base Loan Amount"
-   - "Note Interest Rate"
-   - "Monthly Principal and Interest Payment"
-   - "Loan Term / Amortization"
-   - "Lender Name"
-   Must contain at least 4 to 6 relevant field names. NEVER return an empty list.
-4. 'instructions': Provide clear, step-by-step instructions for the data extractor agent on how to locate each field in the document:
-   - Where to find borrower name and property address (e.g. Header / Loan Details on Page 1 or 2).
-   - Where to find loan amount, interest rate, and term (e.g. Loan Terms / Details section).
-   - Where to find monthly principal & interest payment and lender information.
-   Must contain at least 3 actionable instructions. NEVER return an empty list.
-5. 'task': Provide a clear, professional summary of the extraction plan.
+CRITICAL RULES FOR DYNAMIC FIELD GENERATION:
+- NEVER reuse a fixed or generic default list of fields across different documents.
+- You MUST read the DOCUMENT CONTENT PREVIEW and base `fields_to_extract` directly on the real sections, form labels, tables, financial figures, parties, dates, identifiers, and terms present in THIS SPECIFIC PDF.
+- Different documents must yield different `fields_to_extract`:
+  * Closing Disclosure / Settlement Statement -> include CD-specific items visible in the file (e.g., Closing Date, Disbursement Date, Seller Name, Loan ID / MIC #, Closing Costs, Cash to Close, Origination Charges, Escrow Items, APR, Total Interest Percentage, etc.).
+  * Loan Estimate -> include LE-specific fields visible in the file (e.g., Date Issued, Rate Lock Expiration, Estimated Cash to Close, Estimated Total Monthly Payment, Services You Can/Cannot Shop For, etc.).
+  * Uniform Residential Loan Application (1003 / URLA) -> include borrower demographics/employment/income/assets/liabilities/declarations/REO fields present in the file.
+  * Bank Statement / Asset Verification -> include Financial Institution, Account Holder, Account Type/Number (masked), Statement Period, Beginning Balance, Ending Balance, Total Deposits, Total Withdrawals, Large Deposits, etc.
+  * Paystub / W-2 / Tax Return -> include Employer Name, EIN, Pay Period / Tax Year, Gross Pay, YTD Earnings, Taxable Income, Deductions, etc.
+  * Appraisal Report -> include Appraised Value, Effective Date, Property Type, Gross Living Area (GLA), Room Count, Year Built, Comparable Sales, Appraiser Name & License #, etc.
+  * Title / Insurance / Note / Loan Summary / Other -> list the exact key-value labels and line items that actually appear on the pages of THAT document.
+- Respect any specific fields or focus areas requested in USER GUIDELINE.
+
+SCHEMA REQUIREMENTS:
+1. 'document_types': Choose one or more from ['LE', 'CD', '1003', 'OTHER'] based on the uploaded content.
+2. 'schema_name': Choose the primary schema name from the provided available_schemas (e.g. 'CD', 'LE', '1003', or 'OTHER').
+3. 'fields_to_extract': List ALL key fields dynamically discovered in THIS uploaded document (typically 6 to 15 relevant, non-empty field names matching what is actually in the PDF). NEVER return an empty list and NEVER blindly copy generic fields that do not appear in the document.
+4. 'instructions': Provide step-by-step extraction instructions referencing the actual section headings, tables, and page numbers (`PAGE X`) observed in THIS document.
+5. 'task': Summarize the extraction goal tailored to this exact document and user request.
 
 Return structured output adhering strictly to the ExtractionPlan schema.
 """.strip()
@@ -76,9 +115,7 @@ Return structured output adhering strictly to the ExtractionPlan schema.
             parts.append(f"### FILENAME:\n{filename}")
 
         if document_content and document_content.strip():
-            doc_sample = document_content.strip()
-            if len(doc_sample) > 5000:
-                doc_sample = doc_sample[:5000] + "\n\n[... document preview truncated for orchestrator planning ...]"
+            doc_sample = _sample_document_for_orchestrator(document_content, max_chars=8000)
             parts.append(f"### DOCUMENT CONTENT PREVIEW:\n{doc_sample}")
 
         user_prompt = "\n\n".join(parts)
@@ -132,9 +169,7 @@ Return structured JSON adhering strictly to the AuditPromptSelection schema.
             parts.append(f"### EXTRACTED DATA:\n{ext_str}")
 
         if document_content and document_content.strip():
-            doc_sample = document_content.strip()
-            if len(doc_sample) > 4500:
-                doc_sample = doc_sample[:4500] + "\n...[document preview truncated]..."
+            doc_sample = _sample_document_for_orchestrator(document_content, max_chars=4500)
             parts.append(f"### SOURCE DOCUMENT PREVIEW:\n{doc_sample}")
 
         parts.append(f"### AUDITOR PROMPT CATALOG:\n{catalog_text}")

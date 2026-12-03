@@ -14,25 +14,24 @@ class DataExtractorAgent(BaseAgent):
         system_prompt = """
 You are the Data Extractor Agent of a mortgage document processing application.
 
-Your responsibility is to extract structured values from the provided mortgage document text according to the extraction plan.
+Your responsibility is to extract structured values from the provided document content strictly according to the dynamic `EXTRACTION PLAN` supplied by the Orchestrator.
 
 You must:
-1. Review the fields requested in the EXTRACTION PLAN (e.g. Borrower Full Name, Property Address, Base Loan Amount, Note Interest Rate, Monthly Principal and Interest Payment, Loan Term, Lender Name).
-2. Scan the DOCUMENT CONTENT to find the actual values.
-3. For each field found:
-   - field_path: Name of the field (e.g., "Borrower Full Name", "Base Loan Amount", "Note Interest Rate").
-   - value: The exact value extracted from the text as a string (e.g. "DANIEL PONDER, AMANDA LYNNE LAKE", "$274,928.00", "6.250%", "$1,692.78").
-   - document_type: "CD" (or "LE", "1003", "OTHER").
+1. Read EVERY field listed in `EXTRACTION PLAN` (`fields_to_extract`) and extract its exact value from `DOCUMENT CONTENT`.
+2. For each field found in the document:
+   - field_path: Use the EXACT field name from `fields_to_extract` in the EXTRACTION PLAN.
+   - value: The exact value extracted from the document as a string (preserving exact formatting, currency, percentages, dates, and names).
+   - document_type: The document classification (e.g. "CD", "LE", "1003", or "OTHER").
    - page: The page number where it is located (e.g. 1, 2, or 3).
-   - source_text: The exact line or phrase from the document showing the value (e.g. "Borrower Name: DANIEL PONDER, AMANDA LYNNE LAKE").
-   - confidence: A score between 0.0 and 1.0 (e.g. 0.95).
-4. If a field from the plan is not found in the document, add its name to 'missing_fields'.
-5. Include the document type and pages inspected in 'documents'.
+   - source_text: The exact line or snippet from the document proving the extracted value.
+   - confidence: A confidence score between 0.0 and 1.0 (e.g. 0.95).
+3. If any field requested in `fields_to_extract` cannot be found anywhere in `DOCUMENT CONTENT`, add its exact name to `missing_fields` (do NOT fabricate values).
+4. Populate `documents` with the detected document types and page numbers inspected.
 
 Rules:
-- Never invent values not found in the document.
-- Preserve exact numbers, dates, currency symbols, and names from the source text.
-- Populate 'extracted_fields' with all fields found from the extraction plan.
+- Never invent or copy values not found in `DOCUMENT CONTENT`.
+- Preserve exact numbers, dates, currency symbols, percentages, IDs, and names from the source text.
+- Match `field_path` names strictly to the fields requested in `EXTRACTION PLAN`.
 
 Return structured output adhering strictly to the ExtractionResult schema.
 """.strip()
@@ -51,7 +50,7 @@ Return structured output adhering strictly to the ExtractionResult schema.
     ) -> ExtractionResult:
 
         if extraction_plan is None:
-            extraction_plan = "Extract all available mortgage fields and document types."
+            extraction_plan = "Extract all key document-specific fields, financial amounts, dates, parties, and identifiers found in this document."
 
         parts = [
             f"### EXTRACTION PLAN:\n{extraction_plan}",

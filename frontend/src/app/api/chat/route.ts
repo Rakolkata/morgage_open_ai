@@ -511,15 +511,36 @@ export async function POST(request: NextRequest) {
       const fieldsToExtract: string[] =
         extractionPlan.fields_to_extract;
 
+      const normalizeFieldKey = (name: unknown): string =>
+        String(name ?? "")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, " ")
+          .trim();
+
+      const matchedIndices = new Set<number>();
+
       const normalizedFields = fieldsToExtract.map(
         (fieldName: string, index: number) => {
-          const extracted = rawExtractedFields.find(
+          const targetLower = fieldName.trim().toLowerCase();
+          const targetNorm = normalizeFieldKey(fieldName);
+
+          let extractedIdx = rawExtractedFields.findIndex(
             (item: any) =>
-              String(item?.field_path ?? "")
-                .trim()
-                .toLowerCase() ===
-              fieldName.trim().toLowerCase()
+              String(item?.field_path ?? "").trim().toLowerCase() === targetLower
           );
+
+          if (extractedIdx === -1 && targetNorm) {
+            extractedIdx = rawExtractedFields.findIndex(
+              (item: any) => normalizeFieldKey(item?.field_path) === targetNorm
+            );
+          }
+
+          if (extractedIdx !== -1) {
+            matchedIndices.add(extractedIdx);
+          }
+
+          const extracted =
+            extractedIdx !== -1 ? rawExtractedFields[extractedIdx] : undefined;
 
           const value = extracted?.value ?? null;
 
@@ -542,6 +563,25 @@ export async function POST(request: NextRequest) {
           };
         }
       );
+
+      // Include any extra dynamic fields extracted by Data Extractor not literally listed in fieldsToExtract
+      rawExtractedFields.forEach((item: any, idx: number) => {
+        if (matchedIndices.has(idx)) return;
+        const extraName = String(item?.field_path ?? "").trim();
+        if (!extraName) return;
+        const val = item?.value ?? null;
+        if (isMissingValue(val)) return;
+        normalizedFields.push({
+          id: `field-${normalizedFields.length + 1}`,
+          field_path: extraName,
+          value: val,
+          status: "EXTRACTED",
+          document_type: item?.document_type ?? null,
+          page: item?.page ?? null,
+          source_text: item?.source_text ?? null,
+          confidence: item?.confidence ?? null,
+        });
+      });
 
       // --------------------------------------------------
       // Calculate missing fields consistently

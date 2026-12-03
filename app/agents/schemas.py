@@ -33,7 +33,7 @@ class ExtractionPlan(BaseModel):
     fields_to_extract: list[str] = Field(
         ...,
         min_length=1,
-        description="List of fields to extract (e.g. Borrower Name, Loan Amount, Interest Rate, Monthly Payment, Property Address)"
+        description="Dynamic list of document-specific field names to extract, derived directly from the uploaded document's actual labels, sections, and user guideline"
     )
 
     instructions: list[str] = Field(

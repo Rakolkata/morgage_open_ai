@@ -352,12 +352,18 @@ async def chat(
                 else:
                     extracted_data_obj = raw_ext
 
-            # If no extracted data provided, extract data from document automatically
+            # If no extracted data provided, dynamically plan & extract data from document automatically
             if not extracted_data_obj and extracted_doc_text:
-                logger.info("Auditor: Auto-extracting mortgage fields from attached document before audit...")
+                logger.info("Auditor: Dynamically planning and auto-extracting fields from attached document before audit...")
+                auto_orchestrator = OrchestratorAgent(llm=llm)
+                auto_plan = await auto_orchestrator.prepare_extraction(
+                    guideline="Identify all key document-specific fields required for a post-closing audit of this file.",
+                    document_content=extracted_doc_text,
+                    filename=file_name,
+                )
                 extractor_instance = DataExtractorAgent(llm=llm)
                 extraction_result = await extractor_instance.extract(
-                    extraction_plan="Extract all key mortgage terms: Borrower Full Name, Property Address, Base Loan Amount, Note Interest Rate, Monthly Principal and Interest Payment, Loan Term / Amortization, Lender Name.",
+                    extraction_plan=auto_plan.model_dump(),
                     page_content=extracted_doc_text
                 )
                 extracted_data_obj = extraction_result.model_dump()
