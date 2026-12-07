@@ -65,6 +65,49 @@ def _parse_markdown_table(text: str, fallback_columns: list[str]) -> tuple[list[
     return fallback_columns, []
 
 
+def _parse_columns_from_prompt(
+    prompt_text: str, fallback: list[str] | None = None
+) -> list[str]:
+    """Extract ordered table column headers specified inside an audit prompt."""
+    default_cols = list(
+        fallback
+        or [
+            "Audit Area",
+            "Document Checked",
+            "Issue Found",
+            "Guideline Referenced",
+            "Exact Quote/Data Point",
+        ]
+    )
+    if not prompt_text:
+        return default_cols
+
+    match = re.search(
+        r"Columns(?:\s+MUST\s+BE[^:]*)?:\s*(.+)",
+        prompt_text,
+        flags=re.IGNORECASE,
+    )
+    candidate_line = match.group(1) if match else ""
+
+    if not candidate_line:
+        for line in reversed(prompt_text.splitlines()):
+            if "|" in line:
+                candidate_line = line
+                break
+
+    if candidate_line and "|" in candidate_line:
+        raw_parts = candidate_line.split("|")
+        cleaned: list[str] = []
+        for part in raw_parts:
+            col = re.sub(r"^\s*\d+\.\s*", "", part).strip().rstrip(".").strip()
+            if col:
+                cleaned.append(col)
+        if len(cleaned) >= 2:
+            return cleaned
+
+    return default_cols
+
+
 class AuditorAgent(BaseAgent):
 
     def __init__(self, llm: LLMClient | Any = None):
@@ -98,8 +141,13 @@ Evaluate only real evidence from the document and extracted fields; never fabric
         loan_type = prompt_info.get("detected_loan_type") or prompt_info.get("loan_type") or "General"
         transaction_type = prompt_info.get("detected_transaction_type") or prompt_info.get("transaction_type") or "General"
         orchestrator_reasoning = prompt_info.get("reasoning") or ""
-        audit_prompt_text = (prompt_info.get("prompt_text") or prompt or "").strip()
-        expected_columns: list[str] = list(
+        is_custom_prompt = bool(prompt_info.get("is_custom_prompt"))
+        audit_prompt_text = (
+            prompt_info.get("prompt_text")
+            or prompt
+            or ""
+        ).strip()
+        fallback_cols = list(
             prompt_info.get("columns")
             or [
                 "Audit Area",
@@ -108,6 +156,11 @@ Evaluate only real evidence from the document and extracted fields; never fabric
                 "Guideline Referenced",
                 "Exact Quote/Data Point",
             ]
+        )
+        expected_columns: list[str] = (
+            _parse_columns_from_prompt(audit_prompt_text, fallback=fallback_cols)
+            if (is_custom_prompt or not prompt_info.get("columns"))
+            else fallback_cols
         )
 
         # Normalize extracted_data representation for LLM context

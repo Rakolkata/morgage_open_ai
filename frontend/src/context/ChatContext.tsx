@@ -91,6 +91,18 @@ export interface AuditResultData {
   updated_at?: string;
 }
 
+export interface AuditorPromptOption {
+  id: string;
+  prompt_key: string;
+  category?: string;
+  loan_type: string;
+  transaction_type: string;
+  prompt_label: string;
+  columns?: string[];
+  focus_summary?: string;
+  prompt_text: string;
+}
+
 interface ChatContextType {
   messages: ChatMessage[];
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
@@ -121,6 +133,9 @@ interface ChatContextType {
 
   inputPrompt: string;
   setInputPrompt: (prompt: string) => void;
+
+  selectedAuditPrompt: AuditorPromptOption | null;
+  setSelectedAuditPrompt: (prompt: AuditorPromptOption | null) => void;
 
   loading: boolean;
   setLoading: React.Dispatch<React.SetStateAction<boolean>>;
@@ -200,6 +215,8 @@ export function ChatProvider({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedAgent, setSelectedAgent] = useState<string>("orchestrator");
   const [inputPrompt, setInputPrompt] = useState<string>("");
+  const [selectedAuditPrompt, setSelectedAuditPrompt] =
+    useState<AuditorPromptOption | null>(null);
   const [auditResult, setAuditResult] = useState<AuditResultData | null>(null);
 
   const [loading, setLoading] = useState<boolean>(false);
@@ -477,6 +494,7 @@ export function ChatProvider({
     setAuditResult(null);
     setSelectedFile(null);
     setInputPrompt("");
+    setSelectedAuditPrompt(null);
     setActiveConversationId(null);
     setLoading(false);
   };
@@ -552,6 +570,9 @@ export function ChatProvider({
 
     inputPrompt,
     setInputPrompt,
+
+    selectedAuditPrompt,
+    setSelectedAuditPrompt,
 
     loading,
     setLoading,

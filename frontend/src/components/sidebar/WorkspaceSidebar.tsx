@@ -1,19 +1,21 @@
-
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   FileText,
   Plus,
   MessageSquare,
-  History,
-  Settings,
   ShieldCheck,
-  PanelLeftClose,
   ChevronDown,
+  ClipboardCheck,
+  Search,
 } from "lucide-react";
 
-import { useChatContext } from "../../context/ChatContext";
+import {
+  useChatContext,
+  type AuditorPromptOption,
+} from "../../context/ChatContext";
 
 interface Conversation {
   id: string;
@@ -22,6 +24,11 @@ interface Conversation {
 
 interface WorkspaceSidebarProps {
   onNewChat?: () => void;
+}
+
+function formatPromptDisplayTitle(prompt: AuditorPromptOption): string {
+  const key = prompt.prompt_key || "";
+  return key.replace(/^\[[^\]]+\]\s*/, "").trim() || prompt.prompt_label;
 }
 
 export default function WorkspaceSidebar({
@@ -33,13 +40,61 @@ export default function WorkspaceSidebar({
     openConversation,
     selectedAgent,
     setSelectedAgent,
+    setInputPrompt,
+    selectedAuditPrompt,
+    setSelectedAuditPrompt,
   } = useChatContext();
+
+  const [auditorPrompts, setAuditorPrompts] = useState<AuditorPromptOption[]>(
+    []
+  );
+  const [promptFilter, setPromptFilter] = useState("");
+  const [promptsLoading, setPromptsLoading] = useState(true);
+
+  useEffect(() => {
+    let isMounted = true;
+    async function loadPrompts() {
+      try {
+        const res = await fetch("/api/prompts", { cache: "no-store" });
+        const data = await res.json();
+        if (isMounted && data.success && Array.isArray(data.prompts)) {
+          setAuditorPrompts(data.prompts);
+        }
+      } catch (err) {
+        console.error("Failed to load auditor prompts:", err);
+      } finally {
+        if (isMounted) setPromptsLoading(false);
+      }
+    }
+    void loadPrompts();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const filteredPrompts = useMemo(() => {
+    const q = promptFilter.trim().toLowerCase();
+    if (!q) return auditorPrompts;
+    return auditorPrompts.filter(
+      (p) =>
+        p.prompt_key.toLowerCase().includes(q) ||
+        p.loan_type.toLowerCase().includes(q) ||
+        p.transaction_type.toLowerCase().includes(q) ||
+        (p.focus_summary || "").toLowerCase().includes(q)
+    );
+  }, [auditorPrompts, promptFilter]);
+
+  const handleSelectAuditorPrompt = (prompt: AuditorPromptOption) => {
+    setSelectedAgent("auditor");
+    setSelectedAuditPrompt(prompt);
+    setInputPrompt(prompt.prompt_text);
+  };
 
   const typedConversations = conversations as Conversation[];
 
   return (
     <aside className="workspace-sidebar">
-      <div className="workspace-brand">
+      {/* <div className="workspace-brand">
         <div className="workspace-logo">
           <FileText size={22} />
         </div>
@@ -47,7 +102,7 @@ export default function WorkspaceSidebar({
         <div>
           <h2>Mortgage AI</h2>
         </div>
-      </div>
+      </div> */}
 
       <button
         className="new-chat-button"
@@ -65,16 +120,6 @@ export default function WorkspaceSidebar({
           <MessageSquare size={18} />
           Document Assistant
         </Link>
-
-        {/* <Link href="/history" className="sidebar-link">
-          <History size={18} />
-          Chat History
-        </Link>
-
-        <Link href="/settings" className="sidebar-link">
-          <Settings size={18} />
-          Settings
-        </Link> */}
       </div>
 
       <div className="recent-documents">
@@ -91,9 +136,7 @@ export default function WorkspaceSidebar({
               <button
                 key={conversation.id}
                 type="button"
-                className={`sidebar-link recent-chat-item ${activeConversationId === conversation.id
-                  ? "active"
-                  : ""
+                className={`sidebar-link recent-chat-item ${activeConversationId === conversation.id ? "active" : ""
                   }`}
                 onClick={() => openConversation(conversation.id)}
                 title={conversation.title}
@@ -121,6 +164,58 @@ export default function WorkspaceSidebar({
             <option value="auditor">auditor</option>
           </select>
           <ChevronDown size={14} className="sidebar-agent-select-arrow" />
+        </div>
+
+        <div className="sidebar-auditor-prompts">
+          <div className="sidebar-auditor-prompts-header">
+            <p className="sidebar-label">AUDITOR PROMPTS</p>
+            {auditorPrompts.length > 0 && (
+              <span className="sidebar-prompts-count">
+                {filteredPrompts.length}
+              </span>
+            )}
+          </div>
+
+          <div className="sidebar-prompt-search">
+            <Search size={13} />
+            <input
+              type="text"
+              value={promptFilter}
+              onChange={(e) => setPromptFilter(e.target.value)}
+              placeholder="Filter prompts..."
+              aria-label="Filter auditor prompts"
+            />
+          </div>
+
+          {promptsLoading ? (
+            <div className="recent-empty">
+              <span>Loading prompts...</span>
+            </div>
+          ) : filteredPrompts.length === 0 ? (
+            <div className="recent-empty">
+              <span>No matching prompts</span>
+            </div>
+          ) : (
+            <div className="auditor-prompt-list">
+              {filteredPrompts.map((prompt) => {
+                const isSelected = selectedAuditPrompt?.id === prompt.id;
+                const displayTitle = formatPromptDisplayTitle(prompt);
+                return (
+                  <button
+                    key={prompt.id}
+                    type="button"
+                    className={`sidebar-link auditor-prompt-item ${isSelected ? "active" : ""
+                      }`}
+                    onClick={() => handleSelectAuditorPrompt(prompt)}
+                    title={prompt.prompt_key}
+                  >
+                    <ClipboardCheck size={14} />
+                    <span>{displayTitle}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 

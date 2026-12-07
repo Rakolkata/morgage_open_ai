@@ -127,12 +127,12 @@ export default function MainLayout() {
           </button>
 
           <div className="topbar-title">
-            <span>MORTGAGE OPERATIONS</span>
+            <span>MORTGAGE AI OPERATIONS</span>
           </div>
 
           <div className="status">
             <span className="status-dot" />
-            Local AI Workspace
+            LLM ONLINE
           </div>
         </header>
 

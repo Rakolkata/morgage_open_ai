@@ -131,6 +131,8 @@ export default function useChat() {
     selectedFile,
     setSelectedFile,
     selectedAgent,
+    selectedAuditPrompt,
+    setSelectedAuditPrompt,
     refreshExtractedData,
     extractedFields,
     setAuditResult,
@@ -300,9 +302,11 @@ export default function useChat() {
 
       let extraData: Record<string, unknown> | undefined = undefined;
 
-      if (normalizedAgent === "auditor" && extractedFields.length > 0) {
-        extraData = {
-          extracted_data: {
+      if (normalizedAgent === "auditor") {
+        const nextExtra: Record<string, unknown> = {};
+
+        if (extractedFields.length > 0) {
+          nextExtra.extracted_data = {
             extracted_fields: extractedFields.map((f) => ({
               field_path: f.field_path,
               value: f.value,
@@ -311,8 +315,36 @@ export default function useChat() {
               source_text: f.source_text || "",
               confidence: f.confidence || 0.95,
             })),
-          },
-        };
+          };
+        }
+
+        const looksDetailedCustomPrompt =
+          text.length > 100 ||
+          /\b(role:|phase\s*\d|output constraint|columns|directives|guideline referenced)\b/i.test(
+            text
+          );
+
+        if (selectedAuditPrompt) {
+          nextExtra.custom_audit_prompt = true;
+          nextExtra.audit_prompt_text = text;
+          nextExtra.selected_prompt_key = selectedAuditPrompt.prompt_key;
+          nextExtra.detected_loan_type = selectedAuditPrompt.loan_type;
+          nextExtra.detected_transaction_type =
+            selectedAuditPrompt.transaction_type;
+          nextExtra.orchestrator_reasoning =
+            "User selected and customized auditor prompt from the sidebar prompt library.";
+          setSelectedAuditPrompt(null);
+        } else if (looksDetailedCustomPrompt) {
+          nextExtra.custom_audit_prompt = true;
+          nextExtra.audit_prompt_text = text;
+          nextExtra.selected_prompt_key = "Custom User Audit Prompt";
+          nextExtra.orchestrator_reasoning =
+            "Executed custom user-authored audit prompt directly.";
+        }
+
+        if (Object.keys(nextExtra).length > 0) {
+          extraData = nextExtra;
+        }
       }
 
       const response = (await sendChatMessage(

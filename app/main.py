@@ -377,13 +377,33 @@ async def chat(
                 else (extra_form.get("document_content") or extra_form.get("document") or prompt)
             )
 
-            # Check if Orchestrator already chose a prompt key; otherwise run Orchestrator now
+            # Check if the user supplied a direct/edited prompt, if Orchestrator chose a key, or otherwise run Orchestrator now
             requested_prompt_key = (
                 extra_form.get("selected_prompt_key")
                 or extra_form.get("audit_prompt_key")
                 or extra_form.get("prompt_key")
             )
-            if requested_prompt_key:
+            custom_prompt_flag = str(extra_form.get("custom_audit_prompt") or "").strip().lower() in {
+                "1",
+                "true",
+                "yes",
+            }
+            custom_prompt_text = str(extra_form.get("audit_prompt_text") or "").strip()
+
+            if custom_prompt_flag or custom_prompt_text:
+                effective_prompt_text = custom_prompt_text or prompt
+                base_matched = get_prompt_by_key(str(requested_prompt_key)) if requested_prompt_key else None
+                selected_prompt_info = {
+                    **(base_matched or {}),
+                    "prompt_key": str(requested_prompt_key or (base_matched or {}).get("prompt_key") or "Custom User Audit Prompt"),
+                    "prompt_label": (base_matched or {}).get("prompt_label") or "Custom Prompt",
+                    "prompt_text": effective_prompt_text,
+                    "is_custom_prompt": True,
+                    "detected_loan_type": extra_form.get("detected_loan_type") or (base_matched or {}).get("loan_type") or "General",
+                    "detected_transaction_type": extra_form.get("detected_transaction_type") or (base_matched or {}).get("transaction_type") or "General",
+                    "reasoning": extra_form.get("orchestrator_reasoning") or "Executed user-selected / customized audit prompt directly.",
+                }
+            elif requested_prompt_key:
                 matched = get_prompt_by_key(str(requested_prompt_key)) or resolve_prompt(
                     selected_key=str(requested_prompt_key),
                     document_content=doc_content_input,

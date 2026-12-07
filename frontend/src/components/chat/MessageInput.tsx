@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { FormEvent, ChangeEvent } from "react";
-import { Send, Paperclip, LoaderCircle } from "lucide-react";
+import type { FormEvent, ChangeEvent, KeyboardEvent } from "react";
+import { Send, Paperclip, LoaderCircle, ClipboardCheck, X } from "lucide-react";
 import useChat from "../../hooks/useChat";
 import { useChatContext } from "../../context/ChatContext";
 import DocumentUpload from "../documents/DocumentUpload";
@@ -14,36 +14,62 @@ export default function MessageInput() {
     currentDocument,
     inputPrompt,
     setInputPrompt,
+    selectedAuditPrompt,
+    setSelectedAuditPrompt,
+    selectedAgent,
   } = useChatContext();
 
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Automatically focus input when a prompt is populated
+  // Focus & auto-resize textarea when prompt text changes (e.g., clicking an auditor prompt)
   useEffect(() => {
-    if (inputPrompt && inputRef.current) {
-      inputRef.current.focus();
+    const el = textareaRef.current;
+    if (!el) return;
+
+    el.style.height = "auto";
+    const nextHeight = Math.min(Math.max(el.scrollHeight, 44), 220);
+    el.style.height = `${nextHeight}px`;
+
+    if (inputPrompt) {
+      el.focus();
     }
   }, [inputPrompt]);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-
+  const submitPrompt = async () => {
     const text = inputPrompt.trim();
-
     if (!text || loading) return;
 
     setInputPrompt("");
     await sendMessage(text);
   };
 
-  const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await submitPrompt();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void submitPrompt();
+    }
+  };
+
+  const handleChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
     setInputPrompt(event.target.value);
+  };
+
+  const handleClearSelectedPrompt = () => {
+    setSelectedAuditPrompt(null);
+    setInputPrompt("");
   };
 
   const placeholderText = selectedFile
     ? `Ask a question or enter extraction instruction for "${selectedFile.name}"...`
     : currentDocument
-    ? "Ask a question about this loan file..."
+    ? selectedAgent === "auditor"
+      ? "Enter or edit an auditor prompt and press Enter to audit..."
+      : "Ask a question about this loan file..."
     : "Upload a PDF above and ask a question or give instruction...";
 
   return (
@@ -53,20 +79,43 @@ export default function MessageInput() {
         <DocumentUpload />
       </div>
 
+      {/* SELECTED AUDITOR PROMPT BANNER */}
+      {selectedAuditPrompt && (
+        <div className="selected-audit-prompt-banner">
+          <div className="selected-audit-prompt-info">
+            <ClipboardCheck size={14} />
+            <span>
+              <strong>Selected Auditor Prompt:</strong>{" "}
+              {selectedAuditPrompt.prompt_key} (Editable below)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleClearSelectedPrompt}
+            className="selected-audit-prompt-clear"
+            title="Clear selected prompt"
+            aria-label="Clear selected prompt"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
       {/* CHAT INPUT */}
       <form className="message-input-form" onSubmit={handleSubmit}>
         <div
           className="message-input-field"
-          style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%" }}
+          style={{ display: "flex", alignItems: "flex-end", gap: "10px", width: "100%" }}
         >
-          <input
-            ref={inputRef}
-            type="text"
+          <textarea
+            ref={textareaRef}
+            rows={1}
             value={inputPrompt}
             onChange={handleChange}
+            onKeyDown={handleKeyDown}
             placeholder={placeholderText}
             disabled={loading}
-            aria-label="Ask about mortgage document"
+            aria-label="Ask about mortgage document or edit audit prompt"
           />
 
           <button
@@ -96,7 +145,7 @@ export default function MessageInput() {
         </span>
 
         <span>
-          Verify extracted information against source documents.
+          Enter to send · Shift+Enter for new line
         </span>
       </div>
     </div>

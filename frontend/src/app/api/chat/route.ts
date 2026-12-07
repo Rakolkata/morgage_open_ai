@@ -772,6 +772,18 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      const auditPromptText =
+        typeof body.audit_prompt_text === "string"
+          ? body.audit_prompt_text
+          : typeof body.extra_data?.audit_prompt_text === "string"
+            ? body.extra_data.audit_prompt_text
+            : undefined;
+      const isCustomAuditPrompt = Boolean(
+        body.custom_audit_prompt ||
+          body.extra_data?.custom_audit_prompt ||
+          auditPromptText
+      );
+
       const auditorResponse = await callFastAPI(
         "auditor",
         userMessage,
@@ -796,6 +808,8 @@ export async function POST(request: NextRequest) {
             typeof body.orchestrator_reasoning === "string"
               ? body.orchestrator_reasoning
               : undefined,
+          custom_audit_prompt: isCustomAuditPrompt ? "true" : undefined,
+          audit_prompt_text: auditPromptText,
         }
       );
 
