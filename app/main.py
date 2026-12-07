@@ -74,8 +74,26 @@ async def app_error_handler(request: Request, exc: AppError):
 
 
 # ==================================================
-# DOWNLOAD EXPORT ENDPOINT (EXCEL, JSON, XML, CSV)
+# HEALTH & PROMPT LIBRARY ENDPOINTS
 # ==================================================
+
+@app.get(
+    "/health",
+    summary="Check whether the FastAPI backend is running",
+)
+@app.get(
+    "/api/v1/health",
+    summary="Check whether the FastAPI backend is running (v1)",
+)
+async def health_check():
+    return {
+        "success": True,
+        "running": True,
+        "status": "ok",
+        "service": "mortgage-ai-backend",
+        "version": app.version,
+    }
+
 
 @app.get(
     "/api/v1/prompts",

@@ -488,6 +488,7 @@ a {
   align-items: center;
   gap: 8px;
   font-size: 12px;
+  font-weight: 600;
   color: var(--secondary);
 }
 
@@ -496,6 +497,30 @@ a {
   height: 8px;
   border-radius: 50%;
   background: var(--success);
+}
+
+.status-online {
+  color: var(--success);
+}
+
+.status-online .status-dot {
+  background: var(--success);
+}
+
+.status-offline {
+  color: #dc2626;
+}
+
+.status-offline .status-dot {
+  background: #dc2626;
+}
+
+.status-checking {
+  color: #d97706;
+}
+
+.status-checking .status-dot {
+  background: #d97706;
 }
 
 /* WORKSPACE */
