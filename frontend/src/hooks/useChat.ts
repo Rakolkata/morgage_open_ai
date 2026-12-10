@@ -133,6 +133,9 @@ export default function useChat() {
     selectedAgent,
     selectedAuditPrompt,
     setSelectedAuditPrompt,
+    saveAuditorPromptToDb,
+    saveModifiedPromptOnSend,
+    setSaveModifiedPromptOnSend,
     refreshExtractedData,
     extractedFields,
     setAuditResult,
@@ -325,6 +328,13 @@ export default function useChat() {
           );
 
         if (selectedAuditPrompt) {
+          const isModifiedPrompt =
+            text !== selectedAuditPrompt.prompt_text.trim();
+
+          if (isModifiedPrompt && saveModifiedPromptOnSend) {
+            await saveAuditorPromptToDb(selectedAuditPrompt.id, text);
+          }
+
           nextExtra.custom_audit_prompt = true;
           nextExtra.audit_prompt_text = text;
           nextExtra.selected_prompt_key = selectedAuditPrompt.prompt_key;
@@ -332,8 +342,11 @@ export default function useChat() {
           nextExtra.detected_transaction_type =
             selectedAuditPrompt.transaction_type;
           nextExtra.orchestrator_reasoning =
-            "User selected and customized auditor prompt from the sidebar prompt library.";
+            isModifiedPrompt && saveModifiedPromptOnSend
+              ? "User customized auditor prompt and saved changes to the database."
+              : "User selected and customized auditor prompt for this run without modifying the database.";
           setSelectedAuditPrompt(null);
+          setSaveModifiedPromptOnSend(false);
         } else if (looksDetailedCustomPrompt) {
           nextExtra.custom_audit_prompt = true;
           nextExtra.audit_prompt_text = text;

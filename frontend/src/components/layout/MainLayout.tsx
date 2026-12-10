@@ -55,34 +55,6 @@ export default function MainLayout() {
 
   const [exportHistory, setExportHistory] = useState<ExportHistoryItem[]>([]);
   const [exportHistoryLoading, setExportHistoryLoading] = useState(false);
-  const [backendStatus, setBackendStatus] = useState<
-    "checking" | "online" | "offline"
-  >("checking");
-
-  const checkBackendHealth = useCallback(async () => {
-    try {
-      const res = await fetch("/api/health", { cache: "no-store" });
-      const data = await res.json().catch(() => null);
-      if (res.ok && data?.running) {
-        setBackendStatus("online");
-      } else {
-        setBackendStatus("offline");
-      }
-    } catch {
-      setBackendStatus("offline");
-    }
-  }, []);
-
-  useEffect(() => {
-    void checkBackendHealth();
-    const intervalId = window.setInterval(() => {
-      void checkBackendHealth();
-    }, 120_000); // Check every 2 minutes
-
-    return () => {
-      window.clearInterval(intervalId);
-    };
-  }, [checkBackendHealth]);
 
   const loadExportHistory = useCallback(async () => {
     setExportHistoryLoading(true);
@@ -158,22 +130,9 @@ export default function MainLayout() {
             <span>MORTGAGE AI OPERATIONS</span>
           </div>
 
-          <div
-            className={`status status-${backendStatus}`}
-            title={
-              backendStatus === "online"
-                ? "Backend API is running (checked every 2 minutes)"
-                : backendStatus === "offline"
-                  ? "Backend API is offline or unreachable (checked every 2 minutes)"
-                  : "Checking backend status..."
-            }
-          >
+          <div className="status">
             <span className="status-dot" />
-            {backendStatus === "online"
-              ? "LLM ONLINE"
-              : backendStatus === "offline"
-                ? "LLM OFFLINE"
-                : "CHECKING..."}
+            LLM ONLINE
           </div>
         </header>
 

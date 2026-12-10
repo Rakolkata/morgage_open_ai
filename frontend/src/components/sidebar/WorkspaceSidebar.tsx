@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   FileText,
@@ -43,34 +43,12 @@ export default function WorkspaceSidebar({
     setInputPrompt,
     selectedAuditPrompt,
     setSelectedAuditPrompt,
+    auditorPrompts,
+    auditorPromptsLoading,
   } = useChatContext();
 
-  const [auditorPrompts, setAuditorPrompts] = useState<AuditorPromptOption[]>(
-    []
-  );
   const [promptFilter, setPromptFilter] = useState("");
-  const [promptsLoading, setPromptsLoading] = useState(true);
-
-  useEffect(() => {
-    let isMounted = true;
-    async function loadPrompts() {
-      try {
-        const res = await fetch("/api/prompts", { cache: "no-store" });
-        const data = await res.json();
-        if (isMounted && data.success && Array.isArray(data.prompts)) {
-          setAuditorPrompts(data.prompts);
-        }
-      } catch (err) {
-        console.error("Failed to load auditor prompts:", err);
-      } finally {
-        if (isMounted) setPromptsLoading(false);
-      }
-    }
-    void loadPrompts();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  const promptsLoading = auditorPromptsLoading;
 
   const filteredPrompts = useMemo(() => {
     const q = promptFilter.trim().toLowerCase();

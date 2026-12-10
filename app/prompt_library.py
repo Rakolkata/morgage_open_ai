@@ -1,115 +1,242 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
-from functools import lru_cache
 from typing import Any
 
-from openpyxl import load_workbook
+import psycopg
+from psycopg.rows import dict_row
 
 from app.config import get_settings
 from app.errors import AppError
 
+logger = logging.getLogger(__name__)
 
-@lru_cache(maxsize=1)
+DEFAULT_AUDIT_COLUMNS: list[str] = [
+    "Audit Area",
+    "Document Checked",
+    "Issue Found",
+    "Guideline Referenced",
+    "Exact Quote/Data Point",
+]
+
+
+def _get_db_dsn() -> str:
+    env_url = os.getenv("DATABASE_URL", "").strip()
+    if env_url:
+        return env_url
+    settings = get_settings()
+    return (
+        f"postgresql://{settings.db_user}:{settings.db_password}"
+        f"@{settings.db_host}:{settings.db_port}/{settings.db_name}"
+    )
+
+
+def extract_columns_from_text(
+    prompt_text: str, fallback: list[str] | None = None
+) -> list[str]:
+    """Extract ordered table column headers from prompt text if specified."""
+    default_cols = list(fallback or DEFAULT_AUDIT_COLUMNS)
+    if not prompt_text:
+        return default_cols
+
+    matches = re.findall(
+        r"Columns(?:\s+MUST\s+BE[^:]*)?:\s*(.+)",
+        prompt_text,
+        flags=re.IGNORECASE,
+    )
+    candidate_line = matches[-1] if matches else ""
+
+    if not candidate_line:
+        for line in reversed(prompt_text.splitlines()):
+            if "|" in line:
+                candidate_line = line
+                break
+
+    if candidate_line and "|" in candidate_line:
+        cleaned: list[str] = []
+        for part in candidate_line.split("|"):
+            col = re.sub(r"^\s*\d+\.\s*", "", part).strip().rstrip(".").strip()
+            if col:
+                cleaned.append(col)
+        if len(cleaned) >= 2:
+            return cleaned
+
+    return default_cols
+
+
+def extract_focus_summary_from_text(
+    prompt_text: str, fallback: str = ""
+) -> str:
+    """Build a concise phase/focus summary from prompt text."""
+    phases = re.findall(r"(Phase\s+\d+\s*:\s*[^\n:]+)", prompt_text or "", flags=re.IGNORECASE)
+    if phases:
+        return "; ".join(p.strip().rstrip(":") for p in phases)
+    cleaned = re.sub(r"\s+", " ", (prompt_text or "").strip())
+    if cleaned:
+        return cleaned[:220]
+    return fallback
+
+
+def _normalize_row(row: dict[str, Any], idx: int = 1) -> dict[str, Any]:
+    key = str(row.get("prompt_key") or row.get("prompt_id") or "").strip()
+    text = str(row.get("prompt_text") or "").strip()
+    raw_cols = row.get("columns")
+    if isinstance(raw_cols, str):
+        try:
+            raw_cols = json.loads(raw_cols)
+        except Exception:
+            raw_cols = None
+    cols = list(raw_cols) if isinstance(raw_cols, list) and raw_cols else list(DEFAULT_AUDIT_COLUMNS)
+
+    return {
+        "id": str(row.get("id") or f"prompt_{idx:03d}"),
+        "prompt_id": str(row.get("prompt_id") or key),
+        "prompt_key": key,
+        "title": key,
+        "category": str(row.get("category") or "Post-Closing"),
+        "loan_type": str(row.get("loan_type") or "General"),
+        "transaction_type": str(row.get("transaction_type") or "General"),
+        "prompt_label": str(row.get("prompt_label") or f"Prompt {idx}"),
+        "columns": cols,
+        "focus_summary": str(row.get("focus_summary") or text[:180]),
+        "prompt_text": text,
+        "text": text,
+        "created_at": row.get("created_at").isoformat() if row.get("created_at") else None,
+        "updated_at": row.get("updated_at").isoformat() if row.get("updated_at") else None,
+    }
+
+
 def load_prompts() -> list[dict[str, Any]]:
     """
-    Load auditor prompts from the JSON prompt library (app/data/auditor_prompts.json),
-    with fallback support for the legacy Excel file if JSON is absent.
+    Load all auditor prompts directly from the PostgreSQL `auditor_prompts` table.
+    Always reads fresh data from the database so edits take effect immediately.
     """
-    settings = get_settings()
-    json_path = getattr(settings, "prompts_json", None)
+    dsn = _get_db_dsn()
+    try:
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, prompt_id, prompt_key, category, loan_type,
+                           transaction_type, prompt_label, columns,
+                           focus_summary, prompt_text, created_at, updated_at
+                    FROM auditor_prompts
+                    ORDER BY id ASC
+                    """
+                )
+                rows = cur.fetchall()
+    except Exception as exc:
+        logger.error("Failed to query auditor_prompts table: %s", exc)
+        raise AppError(
+            "PROMPT_LIBRARY_DB_ERROR",
+            f"Could not load auditor prompts from database: {exc}",
+            500,
+        ) from exc
 
-    if json_path and json_path.exists():
-        try:
-            raw = json.loads(json_path.read_text(encoding="utf-8"))
-            if isinstance(raw, list):
-                normalized: list[dict[str, Any]] = []
-                for idx, item in enumerate(raw, start=1):
-                    if not isinstance(item, dict):
-                        continue
-                    key = str(item.get("prompt_key") or item.get("prompt_id") or "").strip()
-                    text = str(item.get("prompt_text") or item.get("text") or "").strip()
-                    if not key or not text:
-                        continue
-                    normalized.append({
-                        "id": str(item.get("id") or f"prompt_{idx:03d}"),
-                        "prompt_id": key,
-                        "prompt_key": key,
-                        "title": key,
-                        "category": str(item.get("category") or "Post-Closing"),
-                        "loan_type": str(item.get("loan_type") or "General"),
-                        "transaction_type": str(item.get("transaction_type") or "General"),
-                        "prompt_label": str(item.get("prompt_label") or f"Prompt {idx}"),
-                        "columns": list(item.get("columns") or [
-                            "Audit Area",
-                            "Document Checked",
-                            "Issue Found",
-                            "Guideline Referenced",
-                            "Exact Quote/Data Point",
-                        ]),
-                        "focus_summary": str(item.get("focus_summary") or text[:180]),
-                        "prompt_text": text,
-                        "text": text,
-                    })
-                if normalized:
-                    return normalized
-        except Exception as exc:
-            raise AppError(
-                "PROMPT_LIBRARY_ERROR",
-                f"The JSON prompt library could not be read: {exc}",
-                500,
-            ) from exc
+    normalized = [
+        _normalize_row(row, idx)
+        for idx, row in enumerate(rows, start=1)
+        if str(row.get("prompt_key") or row.get("prompt_id") or "").strip()
+        and str(row.get("prompt_text") or "").strip()
+    ]
 
-    xlsx_path = settings.prompts_xlsx
-    if not xlsx_path.exists():
+    if not normalized:
         raise AppError(
             "PROMPT_LIBRARY_MISSING",
-            "Neither the JSON prompt library nor the Excel prompt library was found.",
+            "No auditor prompts were found in the auditor_prompts database table.",
             500,
         )
 
+    return normalized
+
+
+def update_prompt_in_db(
+    prompt_identifier: str,
+    prompt_text: str,
+    columns: list[str] | None = None,
+    focus_summary: str | None = None,
+) -> dict[str, Any]:
+    """Update an existing auditor prompt in PostgreSQL `auditor_prompts`."""
+    cleaned_text = (prompt_text or "").strip()
+    if not cleaned_text:
+        raise AppError("INVALID_PROMPT", "Prompt text cannot be empty.", 400)
+
+    dsn = _get_db_dsn()
     try:
-        workbook = load_workbook(xlsx_path, read_only=True, data_only=True)
-        sheet = workbook.active
-        rows = sheet.iter_rows(values_only=True)
-        headers = [str(v).strip() if v is not None else "" for v in next(rows)]
-        if settings.prompt_id_column not in headers or settings.prompt_text_column not in headers:
-            raise AppError("PROMPT_HEADERS_INVALID", "Required prompt-library columns were not found.", 500)
-        id_index, text_index = headers.index(settings.prompt_id_column), headers.index(settings.prompt_text_column)
-        result: list[dict[str, Any]] = []
-        for idx, row in enumerate(rows, start=1):
-            key = row[id_index] if id_index < len(row) else None
-            body = row[text_index] if text_index < len(row) else None
-            if key and body:
-                key_str = str(key).strip()
-                body_str = str(body).strip()
-                result.append({
-                    "id": f"prompt_{idx:03d}",
-                    "prompt_id": key_str,
-                    "prompt_key": key_str,
-                    "title": key_str,
-                    "category": "Post-Closing",
-                    "loan_type": "General",
-                    "transaction_type": "General",
-                    "prompt_label": f"Prompt {idx}",
-                    "columns": [
-                        "Audit Area",
-                        "Document Checked",
-                        "Issue Found",
-                        "Guideline Referenced",
-                        "Exact Quote/Data Point",
-                    ],
-                    "focus_summary": body_str[:180],
-                    "prompt_text": body_str,
-                    "text": body_str,
-                })
-        workbook.close()
-        return result
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, prompt_id, prompt_key, category, loan_type,
+                           transaction_type, prompt_label, columns,
+                           focus_summary, prompt_text, created_at, updated_at
+                    FROM auditor_prompts
+                    WHERE id = %s OR prompt_key = %s OR prompt_id = %s
+                    LIMIT 1
+                    """,
+                    (prompt_identifier, prompt_identifier, prompt_identifier),
+                )
+                existing = cur.fetchone()
+                if not existing:
+                    raise AppError(
+                        "UNKNOWN_PROMPT",
+                        f"Auditor prompt '{prompt_identifier}' was not found in the database.",
+                        404,
+                    )
+
+                existing_cols = existing.get("columns")
+                if not isinstance(existing_cols, list):
+                    existing_cols = list(DEFAULT_AUDIT_COLUMNS)
+
+                next_cols = (
+                    columns
+                    if isinstance(columns, list) and len(columns) >= 2
+                    else extract_columns_from_text(cleaned_text, fallback=existing_cols)
+                )
+                next_summary = (
+                    focus_summary.strip()
+                    if isinstance(focus_summary, str) and focus_summary.strip()
+                    else extract_focus_summary_from_text(
+                        cleaned_text,
+                        fallback=str(existing.get("focus_summary") or ""),
+                    )
+                )
+
+                cur.execute(
+                    """
+                    UPDATE auditor_prompts
+                    SET prompt_text = %s,
+                        columns = %s::jsonb,
+                        focus_summary = %s,
+                        updated_at = NOW()
+                    WHERE id = %s
+                    RETURNING id, prompt_id, prompt_key, category, loan_type,
+                              transaction_type, prompt_label, columns,
+                              focus_summary, prompt_text, created_at, updated_at
+                    """,
+                    (
+                        cleaned_text,
+                        json.dumps(next_cols),
+                        next_summary,
+                        existing["id"],
+                    ),
+                )
+                updated_row = cur.fetchone()
+            conn.commit()
     except AppError:
         raise
-    except Exception:
-        raise AppError("PROMPT_LIBRARY_ERROR", "The Excel prompt library could not be read.", 500) from None
+    except Exception as exc:
+        logger.error("Failed to update auditor_prompts row '%s': %s", prompt_identifier, exc)
+        raise AppError(
+            "PROMPT_LIBRARY_DB_ERROR",
+            f"Could not update auditor prompt in database: {exc}",
+            500,
+        ) from exc
+
+    return _normalize_row(updated_row)
 
 
 def public_prompts() -> list[dict[str, Any]]:
@@ -119,10 +246,15 @@ def public_prompts() -> list[dict[str, Any]]:
             "prompt_id": p["prompt_id"],
             "prompt_key": p["prompt_key"],
             "title": p["title"],
+            "category": p["category"],
             "loan_type": p["loan_type"],
             "transaction_type": p["transaction_type"],
+            "prompt_label": p["prompt_label"],
             "columns": p["columns"],
+            "focus_summary": p["focus_summary"],
+            "prompt_text": p["prompt_text"],
             "text_preview": p["text"][:220],
+            "updated_at": p.get("updated_at"),
         }
         for p in load_prompts()
     ]
@@ -164,7 +296,7 @@ def resolve_prompt(
 ) -> dict[str, Any]:
     """
     Resolve an orchestrator-chosen prompt key (or fall back intelligently by loan/transaction type)
-    to an exact prompt record in auditor_prompts.json.
+    to an exact prompt record in the PostgreSQL `auditor_prompts` table.
     """
     prompts = load_prompts()
 
@@ -173,13 +305,11 @@ def resolve_prompt(
         if exact:
             return exact
 
-        # Partial substring match
         low_sel = selected_key.strip().lower()
         for p in prompts:
             if low_sel in p["prompt_key"].lower() or p["prompt_key"].lower() in low_sel:
                 return p
 
-    # Keyword score match using loan_type + transaction_type + document cues
     lt = (loan_type or "").lower()
     tx = (transaction_type or "").lower()
     doc_low = (document_content or "")[:4000].lower()
@@ -239,7 +369,7 @@ def resolve_prompt(
 def format_prompt_catalog_for_orchestrator() -> str:
     """
     Build a concise, readable prompt catalog so the Orchestrator Agent can inspect
-    all available audit prompts and pick the exact best Prompt Key.
+    all available audit prompts stored in PostgreSQL and pick the exact best Prompt Key.
     """
     lines: list[str] = []
     for p in load_prompts():

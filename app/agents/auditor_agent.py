@@ -8,6 +8,7 @@ from typing import Any
 from app.agents.base_agent import BaseAgent
 from app.agents.schemas import AuditFinding, AuditResult, DynamicAuditOutput
 from app.llm import LLMClient
+from app.prompt_library import extract_columns_from_text
 from app.services.export_service import create_audit_exports
 
 logger = logging.getLogger(__name__)
@@ -65,47 +66,7 @@ def _parse_markdown_table(text: str, fallback_columns: list[str]) -> tuple[list[
     return fallback_columns, []
 
 
-def _parse_columns_from_prompt(
-    prompt_text: str, fallback: list[str] | None = None
-) -> list[str]:
-    """Extract ordered table column headers specified inside an audit prompt."""
-    default_cols = list(
-        fallback
-        or [
-            "Audit Area",
-            "Document Checked",
-            "Issue Found",
-            "Guideline Referenced",
-            "Exact Quote/Data Point",
-        ]
-    )
-    if not prompt_text:
-        return default_cols
-
-    match = re.search(
-        r"Columns(?:\s+MUST\s+BE[^:]*)?:\s*(.+)",
-        prompt_text,
-        flags=re.IGNORECASE,
-    )
-    candidate_line = match.group(1) if match else ""
-
-    if not candidate_line:
-        for line in reversed(prompt_text.splitlines()):
-            if "|" in line:
-                candidate_line = line
-                break
-
-    if candidate_line and "|" in candidate_line:
-        raw_parts = candidate_line.split("|")
-        cleaned: list[str] = []
-        for part in raw_parts:
-            col = re.sub(r"^\s*\d+\.\s*", "", part).strip().rstrip(".").strip()
-            if col:
-                cleaned.append(col)
-        if len(cleaned) >= 2:
-            return cleaned
-
-    return default_cols
+_parse_columns_from_prompt = extract_columns_from_text
 
 
 class AuditorAgent(BaseAgent):

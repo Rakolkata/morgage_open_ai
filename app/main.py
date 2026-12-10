@@ -18,7 +18,12 @@ from app.agents import (
 from app.document import extract_text_from_file_bytes
 from app.errors import AppError, http_error
 from app.llm import LLMService, get_llm_service
-from app.prompt_library import get_prompt_by_key, public_prompts, resolve_prompt
+from app.prompt_library import (
+    get_prompt_by_key,
+    public_prompts,
+    resolve_prompt,
+    update_prompt_in_db,
+)
 from app.schemas import ChatResponse
 from app.services.export_service import EXPORTS_DIR
 
@@ -74,33 +79,42 @@ async def app_error_handler(request: Request, exc: AppError):
 
 
 # ==================================================
-# HEALTH & PROMPT LIBRARY ENDPOINTS
+# DOWNLOAD EXPORT ENDPOINT (EXCEL, JSON, XML, CSV)
 # ==================================================
 
 @app.get(
-    "/health",
-    summary="Check whether the FastAPI backend is running",
-)
-@app.get(
-    "/api/v1/health",
-    summary="Check whether the FastAPI backend is running (v1)",
-)
-async def health_check():
-    return {
-        "success": True,
-        "running": True,
-        "status": "ok",
-        "service": "mortgage-ai-backend",
-        "version": app.version,
-    }
-
-
-@app.get(
     "/api/v1/prompts",
-    summary="List auditor prompts stored in JSON prompt library",
+    summary="List auditor prompts stored in the PostgreSQL auditor_prompts table",
 )
 async def list_auditor_prompts():
     return {"success": True, "prompts": public_prompts()}
+
+
+@app.patch(
+    "/api/v1/prompts/{prompt_id}",
+    summary="Update an auditor prompt in the PostgreSQL auditor_prompts table",
+)
+@app.put(
+    "/api/v1/prompts/{prompt_id}",
+    summary="Update an auditor prompt in the PostgreSQL auditor_prompts table",
+)
+async def update_auditor_prompt(prompt_id: str, request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON request body.")
+
+    prompt_text = str(payload.get("prompt_text") or "").strip()
+    if not prompt_text:
+        raise HTTPException(status_code=400, detail="prompt_text is required.")
+
+    updated = update_prompt_in_db(
+        prompt_identifier=prompt_id,
+        prompt_text=prompt_text,
+        columns=payload.get("columns"),
+        focus_summary=payload.get("focus_summary"),
+    )
+    return {"success": True, "prompt": updated}
 
 
 @app.get(

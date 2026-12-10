@@ -65,3 +65,21 @@ model exports {
   @@index([session_id], map: "idx_exports_session_id")
   @@index([created_at], map: "idx_exports_created_at")
 }
+
+model auditor_prompts {
+  id               String    @id @db.VarChar(64)
+  prompt_id        String    @unique @db.VarChar(255)
+  prompt_key       String    @unique @db.VarChar(255)
+  category         String    @default("Post-Closing") @db.VarChar(120)
+  loan_type        String    @default("General") @db.VarChar(120)
+  transaction_type String    @default("General") @db.VarChar(120)
+  prompt_label     String    @default("Prompt") @db.VarChar(120)
+  columns          Json      @default("[]")
+  focus_summary    String    @default("")
+  prompt_text      String
+  created_at       DateTime? @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime? @default(now()) @db.Timestamptz(6)
+
+  @@index([loan_type], map: "idx_auditor_prompts_loan_type")
+  @@index([transaction_type], map: "idx_auditor_prompts_transaction_type")
+}

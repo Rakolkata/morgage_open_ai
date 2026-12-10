@@ -1,59 +1,33 @@
 import { NextResponse } from "next/server";
-import fs from "fs/promises";
-import path from "path";
+import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
-
-const FASTAPI_URL = (
-  process.env.FASTAPI_URL || "http://127.0.0.1:8000"
-).replace(/\/+$/, "");
-
-async function loadLocalPromptsJson() {
-  const candidates = [
-    path.resolve(process.cwd(), "..", "app", "data", "auditor_prompts.json"),
-    path.resolve(process.cwd(), "app", "data", "auditor_prompts.json"),
-  ];
-
-  for (const filePath of candidates) {
-    try {
-      const raw = await fs.readFile(filePath, "utf-8");
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    } catch {
-      // Try next candidate
-    }
-  }
-  return null;
-}
+export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const localPrompts = await loadLocalPromptsJson();
-    if (localPrompts) {
-      return NextResponse.json({
-        success: true,
-        prompts: localPrompts,
-      });
-    }
-
-    // Fallback to FastAPI backend if local path is unavailable
-    const res = await fetch(`${FASTAPI_URL}/api/v1/prompts`, {
-      cache: "no-store",
+    const rows = await prisma.auditor_prompts.findMany({
+      orderBy: { id: "asc" },
     });
-    if (res.ok) {
-      const data = await res.json();
-      return NextResponse.json({
-        success: true,
-        prompts: Array.isArray(data.prompts) ? data.prompts : [],
-      });
-    }
 
-    return NextResponse.json(
-      { success: false, prompts: [], error: "Prompt library not found." },
-      { status: 404 }
-    );
+    const prompts = rows.map((row) => ({
+      id: row.id,
+      prompt_id: row.prompt_id,
+      prompt_key: row.prompt_key,
+      category: row.category,
+      loan_type: row.loan_type,
+      transaction_type: row.transaction_type,
+      prompt_label: row.prompt_label,
+      columns: Array.isArray(row.columns) ? row.columns : [],
+      focus_summary: row.focus_summary,
+      prompt_text: row.prompt_text,
+      updated_at: row.updated_at ? row.updated_at.toISOString() : null,
+    }));
+
+    return NextResponse.json({
+      success: true,
+      prompts,
+    });
   } catch (error) {
     console.error("GET /api/prompts error:", error);
     return NextResponse.json(
@@ -63,7 +37,7 @@ export async function GET() {
         error:
           error instanceof Error
             ? error.message
-            : "Failed to load auditor prompts",
+            : "Failed to load auditor prompts from database.",
       },
       { status: 500 }
     );

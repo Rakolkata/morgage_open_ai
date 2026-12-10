@@ -9,4 +9,5 @@ pymupdf
 pytesseract
 openpyxl
 ollama
+psycopg[binary]
 

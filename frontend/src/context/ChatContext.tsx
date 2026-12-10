@@ -137,6 +137,16 @@ interface ChatContextType {
   selectedAuditPrompt: AuditorPromptOption | null;
   setSelectedAuditPrompt: (prompt: AuditorPromptOption | null) => void;
 
+  auditorPrompts: AuditorPromptOption[];
+  auditorPromptsLoading: boolean;
+  refreshAuditorPrompts: () => Promise<void>;
+  saveAuditorPromptToDb: (
+    promptId: string,
+    promptText: string
+  ) => Promise<AuditorPromptOption>;
+  saveModifiedPromptOnSend: boolean;
+  setSaveModifiedPromptOnSend: (save: boolean) => void;
+
   loading: boolean;
   setLoading: React.Dispatch<React.SetStateAction<boolean>>;
 
@@ -215,9 +225,24 @@ export function ChatProvider({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedAgent, setSelectedAgent] = useState<string>("orchestrator");
   const [inputPrompt, setInputPrompt] = useState<string>("");
-  const [selectedAuditPrompt, setSelectedAuditPrompt] =
+  const [selectedAuditPrompt, setSelectedAuditPromptState] =
     useState<AuditorPromptOption | null>(null);
+  const [auditorPrompts, setAuditorPrompts] = useState<AuditorPromptOption[]>(
+    []
+  );
+  const [auditorPromptsLoading, setAuditorPromptsLoading] =
+    useState<boolean>(true);
+  const [saveModifiedPromptOnSend, setSaveModifiedPromptOnSend] =
+    useState<boolean>(false);
   const [auditResult, setAuditResult] = useState<AuditResultData | null>(null);
+
+  const setSelectedAuditPrompt = useCallback(
+    (prompt: AuditorPromptOption | null) => {
+      setSelectedAuditPromptState(prompt);
+      setSaveModifiedPromptOnSend(false);
+    },
+    []
+  );
 
   const [loading, setLoading] = useState<boolean>(false);
 
@@ -375,6 +400,58 @@ export function ChatProvider({
     }
   }, []);
 
+  const refreshAuditorPrompts = useCallback(async (): Promise<void> => {
+    setAuditorPromptsLoading(true);
+    try {
+      const res = await fetch("/api/prompts", { cache: "no-store" });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.prompts)) {
+        setAuditorPrompts(data.prompts);
+      }
+    } catch (error) {
+      console.error("Failed to load auditor prompts from database:", error);
+    } finally {
+      setAuditorPromptsLoading(false);
+    }
+  }, []);
+
+  const saveAuditorPromptToDb = useCallback(
+    async (
+      promptId: string,
+      promptText: string
+    ): Promise<AuditorPromptOption> => {
+      const res = await fetch(
+        `/api/prompts/${encodeURIComponent(promptId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt_text: promptText }),
+        }
+      );
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success || !data?.prompt) {
+        throw new Error(
+          data?.error || "Failed to update prompt in database."
+        );
+      }
+
+      const updated: AuditorPromptOption = data.prompt;
+      setAuditorPrompts((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      setSelectedAuditPromptState((prev) =>
+        prev && prev.id === updated.id ? updated : prev
+      );
+      return updated;
+    },
+    []
+  );
+
+  useEffect(() => {
+    void refreshAuditorPrompts();
+  }, [refreshAuditorPrompts]);
+
   useEffect(() => {
     let isMounted = true;
 
@@ -495,6 +572,7 @@ export function ChatProvider({
     setSelectedFile(null);
     setInputPrompt("");
     setSelectedAuditPrompt(null);
+    setSaveModifiedPromptOnSend(false);
     setActiveConversationId(null);
     setLoading(false);
   };
@@ -573,6 +651,13 @@ export function ChatProvider({
 
     selectedAuditPrompt,
     setSelectedAuditPrompt,
+
+    auditorPrompts,
+    auditorPromptsLoading,
+    refreshAuditorPrompts,
+    saveAuditorPromptToDb,
+    saveModifiedPromptOnSend,
+    setSaveModifiedPromptOnSend,
 
     loading,
     setLoading,

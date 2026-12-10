@@ -1,8 +1,16 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ChangeEvent, KeyboardEvent } from "react";
-import { Send, Paperclip, LoaderCircle, ClipboardCheck, X } from "lucide-react";
+import {
+  Send,
+  Paperclip,
+  LoaderCircle,
+  ClipboardCheck,
+  X,
+  Database,
+  Check,
+} from "lucide-react";
 import useChat from "../../hooks/useChat";
 import { useChatContext } from "../../context/ChatContext";
 import DocumentUpload from "../documents/DocumentUpload";
@@ -16,10 +24,27 @@ export default function MessageInput() {
     setInputPrompt,
     selectedAuditPrompt,
     setSelectedAuditPrompt,
+    saveAuditorPromptToDb,
+    saveModifiedPromptOnSend,
+    setSaveModifiedPromptOnSend,
     selectedAgent,
   } = useChatContext();
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [savingPromptToDb, setSavingPromptToDb] = useState(false);
+  const [saveDbNotice, setSaveDbNotice] = useState<string | null>(null);
+  const [saveDbError, setSaveDbError] = useState<string | null>(null);
+
+  const isPromptModified = Boolean(
+    selectedAuditPrompt &&
+      inputPrompt.trim() &&
+      inputPrompt.trim() !== selectedAuditPrompt.prompt_text.trim()
+  );
+
+  useEffect(() => {
+    setSaveDbNotice(null);
+    setSaveDbError(null);
+  }, [selectedAuditPrompt?.id]);
 
   // Focus & auto-resize textarea when prompt text changes (e.g., clicking an auditor prompt)
   useEffect(() => {
@@ -57,11 +82,33 @@ export default function MessageInput() {
 
   const handleChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
     setInputPrompt(event.target.value);
+    if (saveDbNotice) setSaveDbNotice(null);
+    if (saveDbError) setSaveDbError(null);
+  };
+
+  const handleSavePromptToDb = async () => {
+    if (!selectedAuditPrompt || !inputPrompt.trim() || savingPromptToDb) return;
+    setSavingPromptToDb(true);
+    setSaveDbError(null);
+    setSaveDbNotice(null);
+    try {
+      await saveAuditorPromptToDb(selectedAuditPrompt.id, inputPrompt.trim());
+      setSaveModifiedPromptOnSend(false);
+      setSaveDbNotice("Updated in DB");
+    } catch (err) {
+      setSaveDbError(
+        err instanceof Error ? err.message : "Failed to update database"
+      );
+    } finally {
+      setSavingPromptToDb(false);
+    }
   };
 
   const handleClearSelectedPrompt = () => {
     setSelectedAuditPrompt(null);
     setInputPrompt("");
+    setSaveDbNotice(null);
+    setSaveDbError(null);
   };
 
   const placeholderText = selectedFile
@@ -86,18 +133,67 @@ export default function MessageInput() {
             <ClipboardCheck size={14} />
             <span>
               <strong>Selected Auditor Prompt:</strong>{" "}
-              {selectedAuditPrompt.prompt_key} (Editable below)
+              {selectedAuditPrompt.prompt_key}{" "}
+              {isPromptModified ? (
+                <em className="selected-audit-prompt-modified">• Modified</em>
+              ) : (
+                "(Editable below)"
+              )}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={handleClearSelectedPrompt}
-            className="selected-audit-prompt-clear"
-            title="Clear selected prompt"
-            aria-label="Clear selected prompt"
-          >
-            <X size={13} />
-          </button>
+
+          <div className="selected-audit-prompt-actions">
+            {isPromptModified && (
+              <>
+                <label
+                  className="selected-audit-prompt-db-toggle"
+                  title="Leave unchecked to run this modified prompt once without updating the database, or check to save changes to the database when sending."
+                >
+                  <input
+                    type="checkbox"
+                    checked={saveModifiedPromptOnSend}
+                    onChange={(e) => setSaveModifiedPromptOnSend(e.target.checked)}
+                    disabled={loading || savingPromptToDb}
+                  />
+                  <span>Update in DB on send</span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSavePromptToDb()}
+                  className="selected-audit-prompt-save-btn"
+                  disabled={loading || savingPromptToDb}
+                  title="Save edited prompt to database now"
+                >
+                  <Database size={12} />
+                  <span>{savingPromptToDb ? "Saving..." : "Save to DB"}</span>
+                </button>
+              </>
+            )}
+
+            {saveDbNotice && (
+              <span className="selected-audit-prompt-saved-badge">
+                <Check size={12} />
+                {saveDbNotice}
+              </span>
+            )}
+
+            {saveDbError && (
+              <span className="selected-audit-prompt-error-badge" title={saveDbError}>
+                DB update failed
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={handleClearSelectedPrompt}
+              className="selected-audit-prompt-clear"
+              title="Clear selected prompt"
+              aria-label="Clear selected prompt"
+            >
+              <X size={13} />
+            </button>
+          </div>
         </div>
       )}
 
