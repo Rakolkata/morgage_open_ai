@@ -1,18 +1,12 @@
 from __future__ import annotations
 
 import json
-import logging
-import os
 import re
+from functools import lru_cache
 from typing import Any
-
-import psycopg
-from psycopg.rows import dict_row
 
 from app.config import get_settings
 from app.errors import AppError
-
-logger = logging.getLogger(__name__)
 
 DEFAULT_AUDIT_COLUMNS: list[str] = [
     "Audit Area",
@@ -21,17 +15,6 @@ DEFAULT_AUDIT_COLUMNS: list[str] = [
     "Guideline Referenced",
     "Exact Quote/Data Point",
 ]
-
-
-def _get_db_dsn() -> str:
-    env_url = os.getenv("DATABASE_URL", "").strip()
-    if env_url:
-        return env_url
-    settings = get_settings()
-    return (
-        f"postgresql://{settings.db_user}:{settings.db_password}"
-        f"@{settings.db_host}:{settings.db_port}/{settings.db_name}"
-    )
 
 
 def extract_columns_from_text(
@@ -67,179 +50,91 @@ def extract_columns_from_text(
     return default_cols
 
 
-def extract_focus_summary_from_text(
-    prompt_text: str, fallback: str = ""
-) -> str:
-    """Build a concise phase/focus summary from prompt text."""
-    phases = re.findall(r"(Phase\s+\d+\s*:\s*[^\n:]+)", prompt_text or "", flags=re.IGNORECASE)
-    if phases:
-        return "; ".join(p.strip().rstrip(":") for p in phases)
-    cleaned = re.sub(r"\s+", " ", (prompt_text or "").strip())
-    if cleaned:
-        return cleaned[:220]
-    return fallback
+def normalize_prompt_records(raw_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize prompt dictionaries passed from the frontend (or local JSON fallback)."""
+    normalized: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_items, start=1):
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("prompt_key") or item.get("prompt_id") or "").strip()
+        text = str(item.get("prompt_text") or item.get("text") or "").strip()
+        if not key or not text:
+            continue
 
-
-def _normalize_row(row: dict[str, Any], idx: int = 1) -> dict[str, Any]:
-    key = str(row.get("prompt_key") or row.get("prompt_id") or "").strip()
-    text = str(row.get("prompt_text") or "").strip()
-    raw_cols = row.get("columns")
-    if isinstance(raw_cols, str):
-        try:
-            raw_cols = json.loads(raw_cols)
-        except Exception:
-            raw_cols = None
-    cols = list(raw_cols) if isinstance(raw_cols, list) and raw_cols else list(DEFAULT_AUDIT_COLUMNS)
-
-    return {
-        "id": str(row.get("id") or f"prompt_{idx:03d}"),
-        "prompt_id": str(row.get("prompt_id") or key),
-        "prompt_key": key,
-        "title": key,
-        "category": str(row.get("category") or "Post-Closing"),
-        "loan_type": str(row.get("loan_type") or "General"),
-        "transaction_type": str(row.get("transaction_type") or "General"),
-        "prompt_label": str(row.get("prompt_label") or f"Prompt {idx}"),
-        "columns": cols,
-        "focus_summary": str(row.get("focus_summary") or text[:180]),
-        "prompt_text": text,
-        "text": text,
-        "created_at": row.get("created_at").isoformat() if row.get("created_at") else None,
-        "updated_at": row.get("updated_at").isoformat() if row.get("updated_at") else None,
-    }
-
-
-def load_prompts() -> list[dict[str, Any]]:
-    """
-    Load all auditor prompts directly from the PostgreSQL `auditor_prompts` table.
-    Always reads fresh data from the database so edits take effect immediately.
-    """
-    dsn = _get_db_dsn()
-    try:
-        with psycopg.connect(dsn, row_factory=dict_row) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT id, prompt_id, prompt_key, category, loan_type,
-                           transaction_type, prompt_label, columns,
-                           focus_summary, prompt_text, created_at, updated_at
-                    FROM auditor_prompts
-                    ORDER BY id ASC
-                    """
-                )
-                rows = cur.fetchall()
-    except Exception as exc:
-        logger.error("Failed to query auditor_prompts table: %s", exc)
-        raise AppError(
-            "PROMPT_LIBRARY_DB_ERROR",
-            f"Could not load auditor prompts from database: {exc}",
-            500,
-        ) from exc
-
-    normalized = [
-        _normalize_row(row, idx)
-        for idx, row in enumerate(rows, start=1)
-        if str(row.get("prompt_key") or row.get("prompt_id") or "").strip()
-        and str(row.get("prompt_text") or "").strip()
-    ]
-
-    if not normalized:
-        raise AppError(
-            "PROMPT_LIBRARY_MISSING",
-            "No auditor prompts were found in the auditor_prompts database table.",
-            500,
+        raw_cols = item.get("columns")
+        if isinstance(raw_cols, str):
+            try:
+                raw_cols = json.loads(raw_cols)
+            except Exception:
+                raw_cols = None
+        cols = (
+            [str(c).strip() for c in raw_cols if str(c).strip()]
+            if isinstance(raw_cols, list) and len(raw_cols) >= 2
+            else extract_columns_from_text(text)
         )
 
+        normalized.append(
+            {
+                "id": str(item.get("id") or f"prompt_{idx:03d}"),
+                "prompt_id": str(item.get("prompt_id") or key),
+                "prompt_key": key,
+                "title": key,
+                "category": str(item.get("category") or "Post-Closing"),
+                "loan_type": str(item.get("loan_type") or "General"),
+                "transaction_type": str(item.get("transaction_type") or "General"),
+                "prompt_label": str(item.get("prompt_label") or f"Prompt {idx}"),
+                "columns": cols,
+                "focus_summary": str(item.get("focus_summary") or text[:180]),
+                "prompt_text": text,
+                "text": text,
+            }
+        )
     return normalized
 
 
-def update_prompt_in_db(
-    prompt_identifier: str,
-    prompt_text: str,
-    columns: list[str] | None = None,
-    focus_summary: str | None = None,
-) -> dict[str, Any]:
-    """Update an existing auditor prompt in PostgreSQL `auditor_prompts`."""
-    cleaned_text = (prompt_text or "").strip()
-    if not cleaned_text:
-        raise AppError("INVALID_PROMPT", "Prompt text cannot be empty.", 400)
-
-    dsn = _get_db_dsn()
-    try:
-        with psycopg.connect(dsn, row_factory=dict_row) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT id, prompt_id, prompt_key, category, loan_type,
-                           transaction_type, prompt_label, columns,
-                           focus_summary, prompt_text, created_at, updated_at
-                    FROM auditor_prompts
-                    WHERE id = %s OR prompt_key = %s OR prompt_id = %s
-                    LIMIT 1
-                    """,
-                    (prompt_identifier, prompt_identifier, prompt_identifier),
-                )
-                existing = cur.fetchone()
-                if not existing:
-                    raise AppError(
-                        "UNKNOWN_PROMPT",
-                        f"Auditor prompt '{prompt_identifier}' was not found in the database.",
-                        404,
-                    )
-
-                existing_cols = existing.get("columns")
-                if not isinstance(existing_cols, list):
-                    existing_cols = list(DEFAULT_AUDIT_COLUMNS)
-
-                next_cols = (
-                    columns
-                    if isinstance(columns, list) and len(columns) >= 2
-                    else extract_columns_from_text(cleaned_text, fallback=existing_cols)
-                )
-                next_summary = (
-                    focus_summary.strip()
-                    if isinstance(focus_summary, str) and focus_summary.strip()
-                    else extract_focus_summary_from_text(
-                        cleaned_text,
-                        fallback=str(existing.get("focus_summary") or ""),
-                    )
-                )
-
-                cur.execute(
-                    """
-                    UPDATE auditor_prompts
-                    SET prompt_text = %s,
-                        columns = %s::jsonb,
-                        focus_summary = %s,
-                        updated_at = NOW()
-                    WHERE id = %s
-                    RETURNING id, prompt_id, prompt_key, category, loan_type,
-                              transaction_type, prompt_label, columns,
-                              focus_summary, prompt_text, created_at, updated_at
-                    """,
-                    (
-                        cleaned_text,
-                        json.dumps(next_cols),
-                        next_summary,
-                        existing["id"],
-                    ),
-                )
-                updated_row = cur.fetchone()
-            conn.commit()
-    except AppError:
-        raise
-    except Exception as exc:
-        logger.error("Failed to update auditor_prompts row '%s': %s", prompt_identifier, exc)
-        raise AppError(
-            "PROMPT_LIBRARY_DB_ERROR",
-            f"Could not update auditor prompt in database: {exc}",
-            500,
-        ) from exc
-
-    return _normalize_row(updated_row)
+@lru_cache(maxsize=1)
+def _load_fallback_json_prompts() -> list[dict[str, Any]]:
+    """Optional standalone fallback when FastAPI is called directly without frontend prompts."""
+    settings = get_settings()
+    json_path = getattr(settings, "prompts_json", None)
+    if json_path and json_path.exists():
+        try:
+            raw = json.loads(json_path.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                normalized = normalize_prompt_records(raw)
+                if normalized:
+                    return normalized
+        except Exception as exc:
+            raise AppError(
+                "PROMPT_LIBRARY_ERROR",
+                f"The fallback JSON prompt library could not be read: {exc}",
+                500,
+            ) from exc
+    return []
 
 
-def public_prompts() -> list[dict[str, Any]]:
+def load_prompts(prompts_override: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """
+    Use prompts passed from the frontend HTTP request (which reads from PostgreSQL).
+    Python backend does NOT connect to PostgreSQL directly.
+    """
+    if prompts_override:
+        normalized = normalize_prompt_records(prompts_override)
+        if normalized:
+            return normalized
+
+    fallback = _load_fallback_json_prompts()
+    if fallback:
+        return fallback
+
+    raise AppError(
+        "PROMPT_LIBRARY_MISSING",
+        "No auditor prompts were provided in the request and no fallback JSON library was found.",
+        500,
+    )
+
+
+def public_prompts(prompts_override: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     return [
         {
             "id": p["id"],
@@ -254,31 +149,23 @@ def public_prompts() -> list[dict[str, Any]]:
             "focus_summary": p["focus_summary"],
             "prompt_text": p["prompt_text"],
             "text_preview": p["text"][:220],
-            "updated_at": p.get("updated_at"),
         }
-        for p in load_prompts()
+        for p in load_prompts(prompts_override)
     ]
 
 
-def selected_prompts(ids: list[str]) -> list[dict[str, Any]]:
-    by_id = {p["prompt_id"]: p for p in load_prompts()}
-    missing = [item for item in ids if item not in by_id]
-    if missing:
-        raise AppError("UNKNOWN_PROMPT", "One or more selected prompt IDs are unknown.", 400)
-    return [by_id[item] for item in ids]
-
-
-def get_prompt_by_key(prompt_key: str) -> dict[str, Any] | None:
+def get_prompt_by_key(
+    prompt_key: str, prompts_override: list[dict[str, Any]] | None = None
+) -> dict[str, Any] | None:
     if not prompt_key:
         return None
     target = prompt_key.strip().lower()
-    prompts = load_prompts()
+    prompts = load_prompts(prompts_override)
 
     for p in prompts:
         if p["prompt_key"].strip().lower() == target or p["id"].strip().lower() == target:
             return p
 
-    # Normalized alphanumeric comparison fallback
     norm_target = re.sub(r"[^a-z0-9]+", " ", target).strip()
     for p in prompts:
         norm_key = re.sub(r"[^a-z0-9]+", " ", p["prompt_key"].lower()).strip()
@@ -293,15 +180,16 @@ def resolve_prompt(
     loan_type: str = "",
     transaction_type: str = "",
     document_content: str = "",
+    prompts_override: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
-    Resolve an orchestrator-chosen prompt key (or fall back intelligently by loan/transaction type)
-    to an exact prompt record in the PostgreSQL `auditor_prompts` table.
+    Resolve an orchestrator-chosen prompt key (or fall back by loan/transaction type)
+    from the prompts passed by the frontend.
     """
-    prompts = load_prompts()
+    prompts = load_prompts(prompts_override)
 
     if selected_key:
-        exact = get_prompt_by_key(selected_key)
+        exact = get_prompt_by_key(selected_key, prompts_override=prompts)
         if exact:
             return exact
 
@@ -366,13 +254,12 @@ def resolve_prompt(
     return best
 
 
-def format_prompt_catalog_for_orchestrator() -> str:
-    """
-    Build a concise, readable prompt catalog so the Orchestrator Agent can inspect
-    all available audit prompts stored in PostgreSQL and pick the exact best Prompt Key.
-    """
+def format_prompt_catalog_for_orchestrator(
+    prompts_override: list[dict[str, Any]] | None = None,
+) -> str:
+    """Build a concise prompt catalog for Orchestrator prompt routing."""
     lines: list[str] = []
-    for p in load_prompts():
+    for p in load_prompts(prompts_override):
         lines.append(
             f"- KEY: {p['prompt_key']} | LoanType: {p['loan_type']} | Tx: {p['transaction_type']} | Focus: {p['focus_summary']}"
         )

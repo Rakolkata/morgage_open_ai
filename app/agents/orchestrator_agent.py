@@ -127,12 +127,15 @@ Return structured output adhering strictly to the ExtractionPlan schema.
         extracted_data: Any = None,
         filename: str | None = None,
         user_instruction: str = "",
+        available_prompts: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """
         Inspect the uploaded mortgage document and extracted data, classify the Loan Type
-        and Transaction Type, and choose the single best audit prompt from auditor_prompts.json.
+        and Transaction Type, and choose the single best audit prompt from the frontend-provided prompts.
         """
-        catalog_text = format_prompt_catalog_for_orchestrator()
+        catalog_text = format_prompt_catalog_for_orchestrator(
+            prompts_override=available_prompts
+        )
 
         routing_system_prompt = """
 You are the Orchestrator Agent responsible for routing mortgage files to the single most relevant Post-Closing Audit Prompt.
@@ -188,6 +191,7 @@ Return structured JSON adhering strictly to the AuditPromptSelection schema.
                 loan_type=selection.detected_loan_type,
                 transaction_type=selection.detected_transaction_type,
                 document_content=document_content or "",
+                prompts_override=available_prompts,
             )
             logger.info(
                 "Orchestrator selected audit prompt '%s' (detected: %s | %s)",
@@ -208,6 +212,7 @@ Return structured JSON adhering strictly to the AuditPromptSelection schema.
                 loan_type=user_instruction,
                 transaction_type=user_instruction,
                 document_content=document_content or "",
+                prompts_override=available_prompts,
             )
             return {
                 **resolved,

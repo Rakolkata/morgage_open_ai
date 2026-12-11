@@ -37,6 +37,29 @@ const EXTRACTION_TASK =
   "Extract all critical mortgage values from the uploaded document.";
 
 // --------------------------------------------------
+// Auditor Prompts Helper (PostgreSQL via Prisma)
+// --------------------------------------------------
+
+async function loadAuditorPromptsFromDb() {
+  const rows = await prisma.auditor_prompts.findMany({
+    orderBy: { id: "asc" },
+  });
+
+  return rows.map((row) => ({
+    id: row.id,
+    prompt_id: row.prompt_id,
+    prompt_key: row.prompt_key,
+    category: row.category,
+    loan_type: row.loan_type,
+    transaction_type: row.transaction_type,
+    prompt_label: row.prompt_label,
+    columns: Array.isArray(row.columns) ? row.columns : [],
+    focus_summary: row.focus_summary,
+    prompt_text: row.prompt_text,
+  }));
+}
+
+// --------------------------------------------------
 // FastAPI helper
 // --------------------------------------------------
 
@@ -704,13 +727,18 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      const dbPrompts = await loadAuditorPromptsFromDb();
+
       const routeResponse = await callFastAPI(
         "audit_orchestrator",
         userMessage,
         document.filename,
         pdfBuffer,
         undefined,
-        dataToInspect
+        dataToInspect,
+        {
+          auditor_prompts: JSON.stringify(dbPrompts),
+        }
       );
 
       const routeOutput = getAgentOutput(routeResponse);
@@ -772,17 +800,46 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      const auditPromptText =
+      const requestedPromptKey =
+        typeof body.selected_prompt_key === "string"
+          ? body.selected_prompt_key
+          : undefined;
+      let auditPromptText =
         typeof body.audit_prompt_text === "string"
           ? body.audit_prompt_text
           : typeof body.extra_data?.audit_prompt_text === "string"
             ? body.extra_data.audit_prompt_text
             : undefined;
       const isCustomAuditPrompt = Boolean(
-        body.custom_audit_prompt ||
-          body.extra_data?.custom_audit_prompt ||
-          auditPromptText
+        body.custom_audit_prompt || body.extra_data?.custom_audit_prompt
       );
+
+      let matchedDbPrompt:
+        | Awaited<ReturnType<typeof prisma.auditor_prompts.findFirst>>
+        | null = null;
+      let allDbPromptsJson: string | undefined = undefined;
+
+      if (requestedPromptKey) {
+        matchedDbPrompt = await prisma.auditor_prompts.findFirst({
+          where: {
+            OR: [
+              { prompt_key: requestedPromptKey },
+              { id: requestedPromptKey },
+              { prompt_id: requestedPromptKey },
+            ],
+          },
+        });
+      }
+
+      if (!auditPromptText && matchedDbPrompt) {
+        auditPromptText = matchedDbPrompt.prompt_text;
+      }
+
+      // If no specific prompt key/text was provided, pass the DB prompt catalog so Python Orchestrator can pick without touching DB
+      if (!auditPromptText && !requestedPromptKey) {
+        const dbPrompts = await loadAuditorPromptsFromDb();
+        allDbPromptsJson = JSON.stringify(dbPrompts);
+      }
 
       const auditorResponse = await callFastAPI(
         "auditor",
@@ -793,23 +850,27 @@ export async function POST(request: NextRequest) {
         dataToAudit,
         {
           selected_prompt_key:
-            typeof body.selected_prompt_key === "string"
-              ? body.selected_prompt_key
+            requestedPromptKey || matchedDbPrompt?.prompt_key,
+          audit_prompt_label: matchedDbPrompt?.prompt_label,
+          audit_prompt_columns:
+            matchedDbPrompt && Array.isArray(matchedDbPrompt.columns)
+              ? JSON.stringify(matchedDbPrompt.columns)
               : undefined,
           detected_loan_type:
             typeof body.detected_loan_type === "string"
               ? body.detected_loan_type
-              : undefined,
+              : matchedDbPrompt?.loan_type,
           detected_transaction_type:
             typeof body.detected_transaction_type === "string"
               ? body.detected_transaction_type
-              : undefined,
+              : matchedDbPrompt?.transaction_type,
           orchestrator_reasoning:
             typeof body.orchestrator_reasoning === "string"
               ? body.orchestrator_reasoning
               : undefined,
           custom_audit_prompt: isCustomAuditPrompt ? "true" : undefined,
           audit_prompt_text: auditPromptText,
+          auditor_prompts: allDbPromptsJson,
         }
       );
 

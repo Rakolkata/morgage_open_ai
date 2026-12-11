@@ -19,10 +19,10 @@ from app.document import extract_text_from_file_bytes
 from app.errors import AppError, http_error
 from app.llm import LLMService, get_llm_service
 from app.prompt_library import (
+    extract_columns_from_text,
     get_prompt_by_key,
     public_prompts,
     resolve_prompt,
-    update_prompt_in_db,
 )
 from app.schemas import ChatResponse
 from app.services.export_service import EXPORTS_DIR
@@ -32,6 +32,20 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+
+def _parse_json_list_field(value: object) -> list | None:
+    if not value:
+        return None
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, list) else None
+        except Exception:
+            return None
+    return None
 
 
 # ==================================================
@@ -84,37 +98,10 @@ async def app_error_handler(request: Request, exc: AppError):
 
 @app.get(
     "/api/v1/prompts",
-    summary="List auditor prompts stored in the PostgreSQL auditor_prompts table",
+    summary="List fallback auditor prompts (frontend reads live prompts from PostgreSQL)",
 )
 async def list_auditor_prompts():
     return {"success": True, "prompts": public_prompts()}
-
-
-@app.patch(
-    "/api/v1/prompts/{prompt_id}",
-    summary="Update an auditor prompt in the PostgreSQL auditor_prompts table",
-)
-@app.put(
-    "/api/v1/prompts/{prompt_id}",
-    summary="Update an auditor prompt in the PostgreSQL auditor_prompts table",
-)
-async def update_auditor_prompt(prompt_id: str, request: Request):
-    try:
-        payload = await request.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON request body.")
-
-    prompt_text = str(payload.get("prompt_text") or "").strip()
-    if not prompt_text:
-        raise HTTPException(status_code=400, detail="prompt_text is required.")
-
-    updated = update_prompt_in_db(
-        prompt_identifier=prompt_id,
-        prompt_text=prompt_text,
-        columns=payload.get("columns"),
-        focus_summary=payload.get("focus_summary"),
-    )
-    return {"success": True, "prompt": updated}
 
 
 @app.get(
@@ -339,11 +326,16 @@ async def chat(
                 else (extra_form.get("document_content") or extra_form.get("document") or "")
             )
 
+            passed_prompts = _parse_json_list_field(
+                extra_form.get("auditor_prompts") or extra_form.get("prompts")
+            )
+
             selection_info = await orchestrator.select_audit_prompt(
                 document_content=doc_content_input,
                 extracted_data=extracted_data_obj,
                 filename=file_name,
                 user_instruction=prompt,
+                available_prompts=passed_prompts,
             )
 
             output_dict = {
@@ -409,7 +401,11 @@ async def chat(
                 else (extra_form.get("document_content") or extra_form.get("document") or prompt)
             )
 
-            # Check if the user supplied a direct/edited prompt, if Orchestrator chose a key, or otherwise run Orchestrator now
+            # Parse any prompt catalog or explicit prompt payload passed from the frontend (no DB calls in Python)
+            passed_prompts = _parse_json_list_field(
+                extra_form.get("auditor_prompts") or extra_form.get("prompts")
+            )
+
             requested_prompt_key = (
                 extra_form.get("selected_prompt_key")
                 or extra_form.get("audit_prompt_key")
@@ -422,23 +418,36 @@ async def chat(
             }
             custom_prompt_text = str(extra_form.get("audit_prompt_text") or "").strip()
 
-            if custom_prompt_flag or custom_prompt_text:
+            raw_cols = _parse_json_list_field(extra_form.get("audit_prompt_columns"))
+            passed_cols = (
+                [str(c).strip() for c in raw_cols if str(c).strip()]
+                if raw_cols and len(raw_cols) >= 2
+                else None
+            )
+
+            if custom_prompt_text or custom_prompt_flag:
                 effective_prompt_text = custom_prompt_text or prompt
-                base_matched = get_prompt_by_key(str(requested_prompt_key)) if requested_prompt_key else None
                 selected_prompt_info = {
-                    **(base_matched or {}),
-                    "prompt_key": str(requested_prompt_key or (base_matched or {}).get("prompt_key") or "Custom User Audit Prompt"),
-                    "prompt_label": (base_matched or {}).get("prompt_label") or "Custom Prompt",
+                    "prompt_key": str(requested_prompt_key or "Custom User Audit Prompt"),
+                    "prompt_label": str(extra_form.get("audit_prompt_label") or ("Custom Prompt" if custom_prompt_flag else "Prompt")),
                     "prompt_text": effective_prompt_text,
-                    "is_custom_prompt": True,
-                    "detected_loan_type": extra_form.get("detected_loan_type") or (base_matched or {}).get("loan_type") or "General",
-                    "detected_transaction_type": extra_form.get("detected_transaction_type") or (base_matched or {}).get("transaction_type") or "General",
-                    "reasoning": extra_form.get("orchestrator_reasoning") or "Executed user-selected / customized audit prompt directly.",
+                    "columns": (
+                        extract_columns_from_text(effective_prompt_text, fallback=passed_cols)
+                        if custom_prompt_flag or not passed_cols
+                        else passed_cols
+                    ),
+                    "is_custom_prompt": custom_prompt_flag,
+                    "detected_loan_type": extra_form.get("detected_loan_type") or "General",
+                    "detected_transaction_type": extra_form.get("detected_transaction_type") or "General",
+                    "reasoning": extra_form.get("orchestrator_reasoning") or "Executed audit prompt provided by frontend.",
                 }
             elif requested_prompt_key:
-                matched = get_prompt_by_key(str(requested_prompt_key)) or resolve_prompt(
+                matched = get_prompt_by_key(
+                    str(requested_prompt_key), prompts_override=passed_prompts
+                ) or resolve_prompt(
                     selected_key=str(requested_prompt_key),
                     document_content=doc_content_input,
+                    prompts_override=passed_prompts,
                 )
                 selected_prompt_info = {
                     **matched,
@@ -447,13 +456,14 @@ async def chat(
                     "reasoning": extra_form.get("orchestrator_reasoning") or f"Routed via Orchestrator prompt '{matched['prompt_key']}'.",
                 }
             else:
-                logger.info("Auditor: Invoking Orchestrator Agent to select matching audit prompt from JSON library...")
+                logger.info("Auditor: Invoking Orchestrator Agent to select matching audit prompt...")
                 orchestrator = OrchestratorAgent(llm=llm)
                 selected_prompt_info = await orchestrator.select_audit_prompt(
                     document_content=doc_content_input,
                     extracted_data=extracted_data_obj,
                     filename=file_name,
                     user_instruction=prompt,
+                    available_prompts=passed_prompts,
                 )
 
             base_url = ""
