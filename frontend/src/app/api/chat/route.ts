@@ -373,20 +373,46 @@ export async function POST(request: NextRequest) {
     if (selectedAgent === "orchestrator") {
       console.log("Running Orchestrator Agent...");
 
+      const clientExtractedData =
+        body.extracted_data ??
+        body.extra_data?.extracted_data ??
+        null;
+
+      let dataToInspect = clientExtractedData;
+      if (!dataToInspect && document.extracted_data) {
+        const savedExt = document.extracted_data as any;
+        if (Array.isArray(savedExt?.fields) && savedExt.fields.length > 0) {
+          dataToInspect = { extracted_fields: savedExt.fields };
+        } else if (savedExt?.extraction_result) {
+          dataToInspect = savedExt.extraction_result;
+        } else {
+          dataToInspect = savedExt;
+        }
+      }
+
       const orchestratorResponse = await callFastAPI(
         "orchestrator",
         userMessage,
         document.filename,
-        pdfBuffer
+        pdfBuffer,
+        undefined,
+        dataToInspect,
+        {
+          history: Array.isArray(body.history)
+            ? JSON.stringify(body.history.slice(-10))
+            : undefined,
+        }
       );
 
       const orchestratorOutput = getAgentOutput(
         orchestratorResponse
       );
 
-      const extractionPlan = getExtractionPlan(
-        orchestratorResponse
-      );
+      const isDocumentQa = orchestratorOutput?.mode === "document_qa";
+
+      const extractionPlan = isDocumentQa
+        ? null
+        : getExtractionPlan(orchestratorResponse);
 
       const orchestratorAnswer =
         orchestratorResponse.answer ??

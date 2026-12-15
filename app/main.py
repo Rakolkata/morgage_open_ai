@@ -244,33 +244,70 @@ async def chat(
         if clean_agent in {"orchestrator", "orchestrator_agent", "plan", "planner"}:
             agent_instance = OrchestratorAgent(llm=llm)
 
-            # Check if custom schemas list is provided
-            schemas_raw = extra_form.get("schemas") or extra_form.get("available_schemas")
-            if isinstance(schemas_raw, str):
-                try:
-                    schemas_list = json.loads(schemas_raw)
-                except Exception:
-                    schemas_list = [s.strip() for s in schemas_raw.split(",") if s.strip()]
-            elif isinstance(schemas_raw, list):
-                schemas_list = schemas_raw
-            else:
-                schemas_list = ["LE", "CD", "1003", "OTHER"]
+            raw_ext = extra_form.get("extracted_data") or extra_form.get("data")
+            extracted_data_obj = None
+            if raw_ext:
+                if isinstance(raw_ext, str):
+                    try:
+                        extracted_data_obj = json.loads(raw_ext)
+                    except Exception:
+                        extracted_data_obj = raw_ext
+                else:
+                    extracted_data_obj = raw_ext
 
-            # Prepare extraction plan based on guideline and attached document content
-            result = await agent_instance.prepare_extraction(
-                guideline=prompt,
-                schemas=schemas_list,
+            history_list = _parse_json_list_field(extra_form.get("history"))
+            requested_mode = str(extra_form.get("mode") or "").strip() or None
+
+            if agent_instance.is_extraction_request(
+                prompt,
+                has_extracted_data=bool(extracted_data_obj),
+                mode=requested_mode,
+            ):
+                # Check if custom schemas list is provided
+                schemas_raw = extra_form.get("schemas") or extra_form.get("available_schemas")
+                if isinstance(schemas_raw, str):
+                    try:
+                        schemas_list = json.loads(schemas_raw)
+                    except Exception:
+                        schemas_list = [s.strip() for s in schemas_raw.split(",") if s.strip()]
+                elif isinstance(schemas_raw, list):
+                    schemas_list = schemas_raw
+                else:
+                    schemas_list = ["LE", "CD", "1003", "OTHER"]
+
+                # Prepare extraction plan based on guideline and attached document content
+                result = await agent_instance.prepare_extraction(
+                    guideline=prompt,
+                    schemas=schemas_list,
+                    document_content=extracted_doc_text,
+                    filename=file_name
+                )
+                output_dict = result.model_dump()
+                ans_text = json.dumps(output_dict, indent=2)
+
+                return ChatResponse(
+                    answer=ans_text,
+                    model=llm.model,
+                    agent_name=agent_instance.name,
+                    agent_output=output_dict,
+                    file_name=file_name,
+                    status="success"
+                )
+
+            # Document Q&A query handling
+            qa_result = await agent_instance.answer_query(
+                query=prompt,
                 document_content=extracted_doc_text,
-                filename=file_name
+                extracted_data=extracted_data_obj,
+                filename=file_name,
+                history=history_list,
             )
-            output_dict = result.model_dump()
-            ans_text = json.dumps(output_dict, indent=2)
 
             return ChatResponse(
-                answer=ans_text,
+                answer=qa_result["answer"],
                 model=llm.model,
                 agent_name=agent_instance.name,
-                agent_output=output_dict,
+                agent_output=qa_result,
                 file_name=file_name,
                 status="success"
             )

@@ -447,6 +447,15 @@ function getStructuredResponse(content: string) {
       Boolean(output?.prompt_text) ||
       Boolean(output?.detected_loan_type));
 
+  const isDocumentQa =
+    !hasPlan &&
+    !isAuditRouting &&
+    (output?.mode === "document_qa" || parsed?.mode === "document_qa");
+
+  const qaAnswer = isDocumentQa
+    ? String(output?.answer ?? parsed?.answer ?? "").trim()
+    : "";
+
   const auditRouting = isAuditRouting
     ? {
       selected_prompt_key: String(output?.selected_prompt_key || ""),
@@ -554,7 +563,7 @@ function getStructuredResponse(content: string) {
     }
     : null;
 
-  if (!hasPlan && !hasResult && !isAudit && !isAuditRouting) {
+  if (!hasPlan && !hasResult && !isAudit && !isAuditRouting && !qaAnswer) {
     return null;
   }
 
@@ -567,6 +576,7 @@ function getStructuredResponse(content: string) {
     audit,
     isAuditRouting,
     auditRouting,
+    qaAnswer,
   };
 }
 
@@ -593,6 +603,7 @@ export default function ChatMessage({
   const output = structured?.output;
   const audit = structured?.audit;
   const auditRouting = structured?.auditRouting;
+  const qaAnswer = structured?.qaAnswer;
 
   const extractedFields: ExtractedField[] =
     result?.extracted_fields ?? [];
@@ -882,6 +893,19 @@ export default function ChatMessage({
                       </div>
                     );
                   })()}
+                </div>
+              )}
+
+              {/* DOCUMENT Q&A ANSWER */}
+              {qaAnswer && (
+                <div className="chat-plan-container">
+                  <h3 className="chat-plan-heading">
+                    <FileText size={16} />
+                    Document Answer
+                  </h3>
+                  <div className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">
+                    {renderTextWithLinks(qaAnswer)}
+                  </div>
                 </div>
               )}
 

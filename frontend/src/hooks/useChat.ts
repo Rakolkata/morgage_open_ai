@@ -177,20 +177,20 @@ export default function useChat() {
 
     try {
       // ---------------------------------------------
-      // 1. DOCUMENT UPLOAD / DOCUMENT ANALYSIS
+      // 1. DOCUMENT UPLOAD (only when a new file is selected)
       // ---------------------------------------------
-
-      setMessages((previous) => [
-        ...previous,
-        {
-          role: "assistant",
-          agent: "Document Assistant",
-          content: "📄 Document Analysis — preparing document for extraction...",
-        },
-      ]);
 
       if (selectedFile) {
         console.log("DOCUMENT UPLOAD STARTED");
+
+        setMessages((previous) => [
+          ...previous,
+          {
+            role: "assistant",
+            agent: "Document Assistant",
+            content: "📄 Document Analysis — preparing document for extraction...",
+          },
+        ]);
 
         const uploadResult = await uploadDocument(selectedFile, text);
 
@@ -215,41 +215,26 @@ export default function useChat() {
 
         setSelectedFile(null);
 
-        // Replace the document analysis status message.
+        // Replace the latest document analysis status message.
         setMessages((previous) => {
           const updated = [...previous];
-
-          const index = updated.findIndex(
-            (msg) =>
-              msg.role === "assistant" &&
-              msg.content.startsWith("📄 Document Analysis")
-          );
+          let index = -1;
+          for (let i = updated.length - 1; i >= 0; i--) {
+            if (
+              updated[i].role === "assistant" &&
+              typeof updated[i].content === "string" &&
+              updated[i].content.startsWith("📄 Document Analysis")
+            ) {
+              index = i;
+              break;
+            }
+          }
 
           if (index !== -1) {
             updated[index] = {
               role: "assistant",
               agent: "Document Assistant",
               content: `📄 Document Analysis — ${uploadResult.filename} uploaded successfully. Preparing extraction workflow.`,
-            };
-          }
-
-          return updated;
-        });
-      } else {
-        setMessages((previous) => {
-          const updated = [...previous];
-
-          const index = updated.findIndex(
-            (msg) =>
-              msg.role === "assistant" &&
-              msg.content.startsWith("📄 Document Analysis")
-          );
-
-          if (index !== -1) {
-            updated[index] = {
-              role: "assistant",
-              agent: "Document Assistant",
-              content: "📄 Document Analysis — using uploaded document.",
             };
           }
 
@@ -304,6 +289,21 @@ export default function useChat() {
       ]);
 
       let extraData: Record<string, unknown> | undefined = undefined;
+
+      if (normalizedAgent === "orchestrator" && extractedFields.length > 0) {
+        extraData = {
+          extracted_data: {
+            extracted_fields: extractedFields.map((f) => ({
+              field_path: f.field_path,
+              value: f.value,
+              document_type: f.document_type || "LE",
+              page: f.page || 1,
+              source_text: f.source_text || "",
+              confidence: f.confidence || 0.95,
+            })),
+          },
+        };
+      }
 
       if (normalizedAgent === "auditor") {
         const nextExtra: Record<string, unknown> = {};

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 from app.agents.base_agent import BaseAgent
@@ -54,6 +55,124 @@ def _sample_document_for_orchestrator(document_content: str, max_chars: int = 80
         sampled.append(blk)
 
     return "\n\n".join(sampled)
+
+
+_QA_STOPWORDS = {
+    "a", "an", "the", "is", "are", "was", "were", "do", "does", "did",
+    "what", "who", "when", "where", "why", "how", "which", "whose", "whom",
+    "in", "on", "at", "of", "for", "to", "from", "with", "by", "about",
+    "this", "that", "these", "those", "it", "its", "can", "could", "would",
+    "should", "will", "be", "been", "being", "has", "have", "had", "and", "or",
+    "document", "file", "pdf", "loan", "please", "tell", "me", "give", "show",
+}
+
+
+def _select_relevant_document_context(
+    document_content: str, query: str, max_chars: int = 14000
+) -> str:
+    """Select the full document or the most query-relevant pages within max_chars."""
+    text = (document_content or "").strip()
+    if len(text) <= max_chars:
+        return text
+
+    pages = [p.strip() for p in text.split("--- PAGE ") if p.strip()]
+    if len(pages) <= 1:
+        return text[:max_chars]
+
+    query_tokens = [
+        tok
+        for tok in re.findall(r"[a-z0-9]+", (query or "").lower())
+        if len(tok) >= 2 and tok not in _QA_STOPWORDS
+    ]
+    page_blocks = [f"--- PAGE {p}" for p in pages]
+
+    scored: list[tuple[int, int]] = []
+    for idx, blk in enumerate(page_blocks):
+        low = blk.lower()
+        score = sum(low.count(tok) for tok in query_tokens)
+        if idx == 0:
+            score += 2  # Always keep page 1 context
+        scored.append((score, idx))
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    chosen_indices: list[int] = []
+    total_len = 0
+    for _, idx in scored:
+        blk_len = len(page_blocks[idx])
+        if chosen_indices and total_len + blk_len > max_chars:
+            continue
+        chosen_indices.append(idx)
+        total_len += blk_len
+        if total_len >= max_chars:
+            break
+
+    chosen_indices.sort()
+    combined = "\n\n".join(page_blocks[i] for i in chosen_indices)
+    if len(combined) > max_chars:
+        return combined[:max_chars] + "\n\n[... page content truncated for context budget ...]"
+    return combined
+
+
+def _is_extraction_intent(
+    instruction: str,
+    has_extracted_data: bool = False,
+    mode: str | None = None,
+) -> bool:
+    """
+    Distinguish extraction-plan requests (Orchestrator's structured workflow)
+    from general document questions/queries (Orchestrator Q&A workflow).
+    """
+    if mode:
+        norm_mode = mode.strip().lower()
+        if norm_mode in {"extraction", "extraction_plan", "plan"}:
+            return True
+        if norm_mode in {"qa", "document_qa", "query", "chat"}:
+            return False
+
+    text = (instruction or "").strip()
+    low = text.lower()
+    if not low:
+        return True
+
+    # Default upload/extraction directives always run extraction planning
+    if "prepare extraction instructions" in low or "prepare an extraction plan" in low:
+        return True
+
+    starts_as_question = bool(
+        re.match(
+            r"^(what|who|whom|whose|when|where|why|how|which|is|are|was|were|do|does|did|can|could|would|will|has|have|had)\b",
+            low,
+        )
+    )
+    is_explicit_extract_command = bool(
+        re.search(
+            r"\b(prepare\s+(?:an?\s+)?(?:extraction\s+)?plan|extraction\s+plan|fields?\s+to\s+extract|run\s+extraction|data\s+extractor|extract\s+(?:all|critical|the\s+following|data|fields?|values?))\b",
+            low,
+        )
+    ) or (bool(re.search(r"\bextract\b", low)) and not starts_as_question and not low.endswith("?"))
+
+    if is_explicit_extract_command:
+        return True
+
+    looks_like_query = (
+        low.endswith("?")
+        or starts_as_question
+        or bool(
+            re.match(
+                r"^(tell|explain|summarize|summary|describe|list|show|find|give|compare|check|verify|read|what's|whats)\b",
+                low,
+            )
+        )
+    )
+
+    if looks_like_query:
+        return False
+
+    # If the document already has extracted data and the user didn't ask for extraction, answer as Q&A
+    if has_extracted_data:
+        return False
+
+    return True
 
 
 class OrchestratorAgent(BaseAgent):
@@ -120,6 +239,85 @@ Return structured output adhering strictly to the ExtractionPlan schema.
 
         user_prompt = "\n\n".join(parts)
         return await self.run(user_prompt)
+
+    def is_extraction_request(
+        self,
+        instruction: str,
+        has_extracted_data: bool = False,
+        mode: str | None = None,
+    ) -> bool:
+        return _is_extraction_intent(
+            instruction=instruction,
+            has_extracted_data=has_extracted_data,
+            mode=mode,
+        )
+
+    async def answer_query(
+        self,
+        query: str,
+        document_content: str | None = None,
+        extracted_data: Any = None,
+        filename: str | None = None,
+        history: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Answer any document-related question grounded in the PDF text and extracted fields."""
+        qa_system_prompt = """
+You are the Orchestrator Agent of a mortgage document AI assistant.
+Answer the user's question accurately, clearly, and concisely using ONLY the provided DOCUMENT CONTENT and EXTRACTED DATA.
+
+Rules:
+1. Base every fact, number, date, rate, party name, fee, and clause strictly on the provided document evidence.
+2. Cite the page number (e.g., Page 1, Page 3) whenever it is visible in the document context.
+3. If the answer cannot be found in the uploaded document or extracted data, clearly state that it is not present in the document instead of guessing.
+4. Use clean plain text or bullet points for easy reading.
+""".strip()
+
+        parts: list[str] = [f"### DOCUMENT FILENAME:\n{filename or 'Uploaded Document'}"]
+
+        if extracted_data is not None:
+            try:
+                ext_str = (
+                    extracted_data
+                    if isinstance(extracted_data, str)
+                    else json.dumps(extracted_data, indent=2, ensure_ascii=False, default=str)
+                )
+            except Exception:
+                ext_str = str(extracted_data)
+            if len(ext_str) > 3500:
+                ext_str = ext_str[:3500] + "\n...[truncated]..."
+            parts.append(f"### EXTRACTED DATA:\n{ext_str}")
+
+        if document_content and document_content.strip():
+            doc_ctx = _select_relevant_document_context(
+                document_content=document_content,
+                query=query,
+                max_chars=14000,
+            )
+            parts.append(f"### DOCUMENT CONTENT:\n{doc_ctx}")
+
+        if history:
+            recent = [
+                f"{str(m.get('role', 'user')).upper()}: {str(m.get('content', ''))[:400]}"
+                for m in history[-6:]
+                if isinstance(m, dict) and m.get("content")
+            ]
+            if recent:
+                parts.append("### CONVERSATION HISTORY:\n" + "\n".join(recent))
+
+        parts.append(f"### USER QUESTION:\n{query.strip()}")
+
+        answer_text = await self.llm.generate_text(
+            prompt="\n\n".join(parts),
+            system_prompt=qa_system_prompt,
+        )
+        cleaned_answer = (answer_text or "").strip() or "I could not find an answer in the uploaded document."
+
+        return {
+            "mode": "document_qa",
+            "answer": cleaned_answer,
+            "question": query.strip(),
+            "file_name": filename,
+        }
 
     async def select_audit_prompt(
         self,
