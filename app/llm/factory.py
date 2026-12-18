@@ -46,3 +46,38 @@ def get_llm_service(mode: str | None = None) -> LLMClient:
         model=settings.ollama_model,
         host=settings.ollama_base_url
     )
+
+
+def get_embedding_service(mode: str | None = None) -> LLMClient:
+    """
+    Factory returning the configured embedding LLM client on the backend server
+    ('ollama' with embeddinggemma locally, or 'vllm' embeddings in production).
+    """
+    settings = get_settings()
+    active_mode = (mode or settings.embedding_mode or settings.llm_mode or "ollama").strip().lower()
+
+    if active_mode in {"vllm", "v_llm", "openai"}:
+        embed_model = settings.vllm_embedding_model or settings.vllm_model or settings.ollama_embedding_model
+        embed_base = settings.vllm_embedding_base_url or settings.vllm_base_url
+        embed_key = settings.vllm_embedding_api_key or settings.vllm_api_key
+        logger.info(
+            "Using vLLM backend embeddings (model='%s', base_url='%s')",
+            embed_model,
+            embed_base,
+        )
+        return VLLMService(
+            model=embed_model,
+            base_url=embed_base,
+            api_key=embed_key,
+            timeout=settings.vllm_timeout_seconds,
+        )
+
+    logger.info(
+        "Using Ollama backend embeddings (model='%s', host='%s')",
+        settings.ollama_embedding_model,
+        settings.ollama_base_url,
+    )
+    return OllamaService(
+        model=settings.ollama_embedding_model,
+        host=settings.ollama_base_url,
+    )

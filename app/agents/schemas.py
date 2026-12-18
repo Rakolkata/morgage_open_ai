@@ -117,6 +117,28 @@ class AuditPromptSelection(BaseModel):
         description="Brief explanation of why this audit prompt best fits the document and extracted data"
     )
 
+    loan_type_identified: bool = Field(
+        default=True,
+        description="False when loan type is unknown or ambiguous and cannot be determined from document or instruction"
+    )
+
+    classification_confidence: float = Field(
+        default=0.9,
+        ge=0.0,
+        le=1.0,
+        description="Confidence score (0.0 to 1.0) in the loan type classification"
+    )
+
+    needs_manual_review: bool = Field(
+        default=False,
+        description="True when unknown/ambiguous loan type requires manual review or user clarification"
+    )
+
+    clarification_message: str = Field(
+        default="",
+        description="Clarification question to present to the user when loan_type_identified is false"
+    )
+
 
 # --------------------------------
 # 4. Auditor Output (Dynamic Prompt-Driven)
@@ -240,4 +262,29 @@ class AuditResult(BaseModel):
     available_downloads: dict[str, str] = Field(
         default_factory=dict,
         description="Map of available export formats to their download URLs"
+    )
+
+    rag_status: str | None = Field(
+        default=None,
+        description="RAG retrieval outcome: GROUNDED or LOW_CONFIDENCE_FALLBACK"
+    )
+
+    rag_confidence: float | None = Field(
+        default=None,
+        description="Confidence score of top grounded RAG guideline"
+    )
+
+    compliance_escalation: bool = Field(
+        default=False,
+        description="True when low RAG confidence triggered baseline rules fallback and compliance review escalation"
+    )
+
+    used_baseline_fallback: bool = Field(
+        default=False,
+        description="True when default US baseline rules were loaded instead of program-specific RAG hits"
+    )
+
+    grounded_guidelines: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Grounded US guideline citations retrieved by the RAG Guideline Service"
     )

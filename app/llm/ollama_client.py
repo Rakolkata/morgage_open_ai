@@ -179,3 +179,35 @@ class OllamaService:
             else response.get("message", {}).get("content", "")
         )
         return clean_json_text(raw_message)
+
+    async def embed(
+        self,
+        texts: list[str] | str,
+        model: str | None = None,
+    ) -> dict[str, Any]:
+        """Generate embedding vectors via local Ollama without retaining state."""
+        settings = get_settings()
+        embed_model = (model or settings.ollama_embedding_model or "embeddinggemma:latest").strip()
+        items = [texts] if isinstance(texts, str) else [str(t) for t in texts]
+        items = [t[:6000] for t in items if t and str(t).strip()]
+        if not items:
+            return {"model": embed_model, "dimensions": 0, "embeddings": []}
+
+        async with self.semaphore:
+            try:
+                response = await self.client.embed(model=embed_model, input=items)
+            except httpx.ConnectError as exc:
+                logger.error("Could not connect to Ollama at %s: %s", self.host, exc)
+                raise ConnectionError(
+                    f"Could not connect to Ollama at {self.host}. "
+                    f"Please ensure Ollama is running and accessible."
+                ) from exc
+
+        raw_vectors = (
+            response.embeddings
+            if hasattr(response, "embeddings")
+            else response.get("embeddings", [])
+        )
+        vectors = [[float(v) for v in vec] for vec in (raw_vectors or [])]
+        dims = len(vectors[0]) if vectors else 0
+        return {"model": embed_model, "dimensions": dims, "embeddings": vectors}

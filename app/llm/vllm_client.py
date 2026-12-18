@@ -271,3 +271,34 @@ class VLLMService:
             content = response.choices[0].message.content or ""
 
         return clean_think_tags(content)
+
+    async def embed(
+        self,
+        texts: list[str] | str,
+        model: str | None = None,
+    ) -> dict[str, Any]:
+        """Generate embedding vectors via OpenAI-compatible vLLM /v1/embeddings endpoint."""
+        settings = get_settings()
+        embed_model = (model or settings.vllm_embedding_model or self.model).strip()
+        items = [texts] if isinstance(texts, str) else [str(t) for t in texts]
+        items = [t[:6000] for t in items if t and str(t).strip()]
+        if not items:
+            return {"model": embed_model, "dimensions": 0, "embeddings": []}
+
+        async with self.semaphore:
+            try:
+                response = await self.client.embeddings.create(
+                    model=embed_model,
+                    input=items,
+                )
+            except (APIConnectionError, httpx.ConnectError) as exc:
+                logger.error("Could not connect to vLLM embeddings at %s: %s", self.base_url, exc)
+                raise ConnectionError(
+                    f"Could not connect to vLLM server at {self.base_url}. "
+                    f"Please ensure the vLLM server is running."
+                ) from exc
+
+        ordered = sorted(response.data, key=lambda d: d.index)
+        vectors = [[float(v) for v in item.embedding] for item in ordered]
+        dims = len(vectors[0]) if vectors else 0
+        return {"model": embed_model, "dimensions": dims, "embeddings": vectors}

@@ -1,6 +1,6 @@
 services:
   # ==============================================================
-  # 1. vLLM Engine on NVIDIA RTX A6000 (46 GB VRAM)
+  # 1. vLLM Chat / Reasoning Engine on NVIDIA RTX A6000 (46 GB VRAM)
   # ==============================================================
   vllm:
     image: vllm/vllm-openai:v0.10.2
@@ -19,7 +19,7 @@ services:
       - --max-model-len
       - "16384"
       - --gpu-memory-utilization
-      - "0.88"
+      - "0.80"
       - --host
       - 0.0.0.0
       - --port
@@ -38,7 +38,44 @@ services:
               capabilities: [gpu]
 
   # ==============================================================
-  # 2. FastAPI Backend Service (Agents & OCR)
+  # 2. vLLM Embedding Engine (RAG Vector Generation)
+  # ==============================================================
+  vllm-embed:
+    image: vllm/vllm-openai:v0.10.2
+    container_name: mortgage_vllm_embed
+    restart: unless-stopped
+    command:
+      - --model
+      - BAAI/bge-m3
+      - --served-model-name
+      - mortgage-embed
+      - --task
+      - embed
+      - --dtype
+      - auto
+      - --max-model-len
+      - "2048"
+      - --gpu-memory-utilization
+      - "0.08"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8001"
+    environment:
+      HF_HUB_OFFLINE: "0"
+      TRANSFORMERS_OFFLINE: "0"
+    volumes:
+      - ~/.cache/huggingface:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # ==============================================================
+  # 3. FastAPI Backend Service (Agents, Embeddings Proxy & OCR)
   # ==============================================================
   backend:
     build:
@@ -51,9 +88,11 @@ services:
     environment:
       - APP_ENV=production
       - LLM_MODE=vllm
-      # Connects directly to the vLLM container over Docker internal network
+      # Connects directly to the vLLM & vLLM-embed containers over Docker internal network
       - VLLM_BASE_URL=http://vllm:8000/v1
       - VLLM_MODEL=mortgage-qwen
+      - VLLM_EMBEDDING_BASE_URL=http://vllm-embed:8001/v1
+      - VLLM_EMBEDDING_MODEL=mortgage-embed
       - VLLM_API_KEY=EMPTY
       - VLLM_TIMEOUT_SECONDS=300
       - EXPORTS_DIR=/app/exports
@@ -63,3 +102,4 @@ services:
       - ./frontend/uploads:/app/uploads
     depends_on:
       - vllm
+      - vllm-embed

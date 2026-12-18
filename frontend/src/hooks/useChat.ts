@@ -234,7 +234,7 @@ export default function useChat() {
             updated[index] = {
               role: "assistant",
               agent: "Document Assistant",
-              content: `📄 Document Analysis — ${uploadResult.filename} uploaded successfully. Preparing extraction workflow.`,
+              content: `📄 Document Analysis — ${uploadResult.filename} uploaded successfully.`,
             };
           }
 
@@ -688,40 +688,69 @@ export default function useChat() {
       const extractedPayload =
         extractedFields.length > 0
           ? {
-              extracted_fields: extractedFields.map((f) => ({
-                field_path: f.field_path,
-                value: f.value,
-                document_type: f.document_type || "CD",
-                page: f.page || 1,
-                source_text: f.source_text || "",
-                confidence: f.confidence || 0.95,
-              })),
-            }
+            extracted_fields: extractedFields.map((f) => ({
+              field_path: f.field_path,
+              value: f.value,
+              document_type: f.document_type || "CD",
+              page: f.page || 1,
+              source_text: f.source_text || "",
+              confidence: f.confidence || 0.95,
+            })),
+          }
           : undefined;
 
-      // Step 1: Orchestrator chooses which audit prompt applies to this document
+      // Step 1: Parallel Orchestration
+      // Branch A: Loan Type Classification + cPanel RAG Guideline Retrieval
+      // Branch B: Data Extraction Validation (or Auto-Extraction with Retry if not extracted yet)
       setMessages((previous) => [
         ...previous,
         {
           role: "assistant",
           agent: "Orchestrator Agent",
           content:
-            "⏳ Orchestrator Agent — Analyzing loan type and selecting matching audit prompt...",
+            "⏳ Orchestrator Agent — Running parallel Loan Classification + RAG Guideline Retrieval and Data Extraction check...",
         },
       ]);
 
-      const routeResponse = (await sendChatMessage(
+      const usableFieldCount = extractedFields.filter((f) => {
+        const v = String(f.value ?? "").trim().toLowerCase();
+        return v !== "" && v !== "not supplied" && v !== "n/a" && v !== "null";
+      }).length;
+      const needsFreshExtraction = usableFieldCount < 2;
+
+      const branchARoutePromise = sendChatMessage(
         requestText,
         documentId,
         history,
         "audit_orchestrator",
         extractedPayload ? { extracted_data: extractedPayload } : undefined,
         activeConversationId
-      )) as ChatApiResponse;
+      ) as Promise<ChatApiResponse>;
+
+      const branchBExtractPromise: Promise<ChatApiResponse | null> =
+        needsFreshExtraction
+          ? (sendChatMessage(
+            "Extract all critical mortgage values from the uploaded document.",
+            documentId,
+            history,
+            "data_extractor",
+            undefined,
+            activeConversationId
+          ) as Promise<ChatApiResponse>)
+          : Promise.resolve(null);
+
+      const [routeResponse, freshExtractionResponse] = await Promise.all([
+        branchARoutePromise,
+        branchBExtractPromise,
+      ]);
 
       let convId = activeConversationId;
-      if (routeResponse.conversation_id) {
-        convId = routeResponse.conversation_id;
+      const latestConvId =
+        routeResponse.conversation_id ||
+        freshExtractionResponse?.conversation_id ||
+        null;
+      if (latestConvId) {
+        convId = latestConvId;
         if (convId !== activeConversationId) {
           setActiveConversationId(convId);
         }
@@ -732,8 +761,39 @@ export default function useChat() {
         throw new Error(
           typeof routeResponse.error === "string"
             ? routeResponse.error
-            : "Orchestrator failed to select an audit prompt."
+            : "Orchestrator failed to classify loan type or select an audit prompt."
         );
+      }
+
+      const routeOutput = (routeResponse.agent_output || {}) as Record<string, unknown>;
+
+      // Decision Gate 1: Loan Type Identified?
+      if (
+        routeOutput.loan_type_identified === false ||
+        routeOutput.needs_manual_review === true
+      ) {
+        replacePending("Orchestrator Agent", {
+          role: "assistant",
+          agent: "Orchestrator Agent",
+          content: JSON.stringify(
+            {
+              agent_name: "Orchestrator Agent",
+              mode: "loan_clarification",
+              clarification_message:
+                typeof routeOutput.clarification_message === "string" &&
+                  routeOutput.clarification_message.trim()
+                  ? routeOutput.clarification_message
+                  : "Unknown Loan Type: Please select the loan program below or flag for manual review before auditing.",
+              detected_loan_type: routeOutput.detected_loan_type || "Unknown",
+              reasoning: routeOutput.reasoning || "",
+              file_name: currentDocument?.filename || routeResponse.file_name,
+              status: "needs_clarification",
+            },
+            null,
+            2
+          ),
+        });
+        return;
       }
 
       replacePending("Orchestrator Agent", {
@@ -742,7 +802,39 @@ export default function useChat() {
         content: getResponseContent(routeResponse),
       });
 
-      const routeOutput = (routeResponse.agent_output || {}) as Record<string, unknown>;
+      // Resolve synchronized extracted payload (Branch B result if run, else current extractedFields)
+      let syncedExtractedPayload = extractedPayload;
+      let extractionWarningNote = "";
+
+      if (freshExtractionResponse && freshExtractionResponse.success !== false) {
+        const extOut = (freshExtractionResponse.agent_output || {}) as Record<string, unknown>;
+        const extFields = Array.isArray(extOut.extracted_fields)
+          ? (extOut.extracted_fields as Array<Record<string, unknown>>)
+          : Array.isArray((freshExtractionResponse.extracted_fields as any)?.extracted_fields)
+            ? ((freshExtractionResponse.extracted_fields as any).extracted_fields as Array<Record<string, unknown>>)
+            : [];
+
+        if (extFields.length > 0) {
+          syncedExtractedPayload = {
+            extracted_fields: extFields.map((f) => ({
+              field_path: String(f.field_path || ""),
+              value: f.value != null ? String(f.value) : "",
+              document_type: String(f.document_type || "CD"),
+              page: typeof f.page === "number" ? f.page : 1,
+              source_text: String(f.source_text || ""),
+              confidence: typeof f.confidence === "number" ? f.confidence : 0.9,
+            })),
+          };
+        }
+
+        const extVal = (extOut.extraction_validation || {}) as Record<string, unknown>;
+        if (extVal.incomplete_fields || extVal.poor_ocr_detected) {
+          extractionWarningNote = ` (${String(
+            extVal.quality_message || "Incomplete fields / poor OCR flagged"
+          )})`;
+        }
+      }
+
       const selectedPromptKey =
         typeof routeOutput.selected_prompt_key === "string"
           ? routeOutput.selected_prompt_key
@@ -759,16 +851,25 @@ export default function useChat() {
         typeof routeOutput.reasoning === "string"
           ? routeOutput.reasoning
           : undefined;
+      const ragContext =
+        routeOutput.rag_context && typeof routeOutput.rag_context === "object"
+          ? (routeOutput.rag_context as Record<string, unknown>)
+          : undefined;
 
-      // Step 2: Auditor Agent runs the audit strictly using the chosen prompt
+      const ragNote =
+        ragContext?.rag_status === "LOW_CONFIDENCE_FALLBACK"
+          ? "Low RAG confidence -> US Baseline Rules fallback + Compliance escalation"
+          : `Grounded US Guidelines ready (${Array.isArray(ragContext?.guidelines) ? ragContext.guidelines.length : 0} rule chunks)`;
+
+      // Synchronization Gate + Step 2: Auditor Agent runs using BOTH Extracted Data & Grounded RAG Guidelines
       setMessages((previous) => [
         ...previous,
         {
           role: "assistant",
           agent: "Auditor Agent",
           content: selectedPromptKey
-            ? `⏳ Auditor Agent — Auditing document with prompt "${selectedPromptKey}"...`
-            : "⏳ Auditor Agent — Auditing document with selected prompt...",
+            ? `⏳ Auditor Agent — Synchronization Gate ready (${ragNote}${extractionWarningNote}). Auditing with "${selectedPromptKey}"...`
+            : `⏳ Auditor Agent — Synchronization Gate ready (${ragNote}${extractionWarningNote}). Auditing document...`,
         },
       ]);
 
@@ -778,11 +879,12 @@ export default function useChat() {
         history,
         "auditor",
         {
-          ...(extractedPayload ? { extracted_data: extractedPayload } : {}),
+          ...(syncedExtractedPayload ? { extracted_data: syncedExtractedPayload } : {}),
           ...(selectedPromptKey ? { selected_prompt_key: selectedPromptKey } : {}),
           ...(detectedLoanType ? { detected_loan_type: detectedLoanType } : {}),
           ...(detectedTxType ? { detected_transaction_type: detectedTxType } : {}),
           ...(orchestratorReasoning ? { orchestrator_reasoning: orchestratorReasoning } : {}),
+          ...(ragContext ? { rag_context: ragContext } : {}),
         },
         convId
       )) as ChatApiResponse;

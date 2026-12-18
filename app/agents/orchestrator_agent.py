@@ -340,8 +340,11 @@ You are the Orchestrator Agent responsible for routing mortgage files to the sin
 
 Your job:
 1. Analyze the SOURCE DOCUMENT CONTENT and EXTRACTED DATA (and any user audit instruction).
-2. Identify the exact Loan Type (e.g., Conventional, FHA, VA, USDA, Non-QM / DSCR, HELOC, Closed-End Second Lien) and Transaction Type (e.g., Purchase, Refinance - Cash-Out, Refinance - Rate & Term, VA IRRRL, FHA Streamline).
-3. Choose the EXACT matching `selected_prompt_key` from the AUDITOR PROMPT CATALOG:
+2. Identify the exact Loan Type (Conventional, FHA, VA, USDA, Non-QM / DSCR, HELOC, Closed-End Second Lien) and Transaction Type (Purchase, Refinance - Cash-Out, Refinance - Rate & Term, VA IRRRL, FHA Streamline).
+3. Validate certainty (`loan_type_identified`):
+   - Set `loan_type_identified = false`, `needs_manual_review = true`, `classification_confidence < 0.5`, and write a concise `clarification_message` asking the user to clarify the loan type IF the document/user hint contains NO recognizable mortgage loan program indicators or appears to be an unrelated/ambiguous package.
+   - Otherwise set `loan_type_identified = true`, `needs_manual_review = false`.
+4. Choose the EXACT matching `selected_prompt_key` from the AUDITOR PROMPT CATALOG:
    - Use loan-program-specific prompts (VA, FHA, USDA, Non-QM/DSCR, HELOC, Second Lien, Conventional Refinance - Cash-Out) whenever the loan clearly belongs to that program and transaction type.
    - For Conventional Purchase, Conventional Rate & Term, or general loan summaries/disclosures where a General / Universal prompt fits better (e.g., Prompt 28 for TRID/CD/LE, Prompt 29 for Underwriting/Income/Assets/Credit, Prompt 30 for URLA/Occupancy/Fraud, Prompt 31 for Appraisal/Valuation, Prompt 32 for Title/Insurance/Escrow, Prompt 34 for Legal Instruments/Closing Execution, Prompt 41 for Income & DTI), pick the single most relevant General / Universal prompt.
    - Return the EXACT string from `KEY:` as `selected_prompt_key`.
@@ -377,6 +380,15 @@ Return structured JSON adhering strictly to the AuditPromptSelection schema.
 
         user_payload = "\n\n".join(parts)
 
+        known_program_cues = (
+            "conventional", "fannie", "freddie", "fha", "hud 4000", "92900",
+            "va ", "veteran", "irrrl", "usda", "rural", "3555", "gus",
+            "dscr", "non-qm", "heloc", "open-end", "second lien", "subordinate",
+            "closing disclosure", "loan estimate", "1003", "urla", "trid",
+        )
+        combined_text = f"{user_instruction or ''} {document_content or ''}".lower()
+        has_program_cue = any(cue in combined_text for cue in known_program_cues)
+
         try:
             selection: AuditPromptSelection = await self.llm.generate(
                 agent_name="Orchestrator Agent (Audit Router)",
@@ -384,27 +396,56 @@ Return structured JSON adhering strictly to the AuditPromptSelection schema.
                 input_data=user_payload,
                 output_schema=AuditPromptSelection,
             )
+            detected_lt = (selection.detected_loan_type or "").strip()
+            is_unknown = (
+                not selection.loan_type_identified
+                or selection.needs_manual_review
+                or detected_lt.lower() in {"", "unknown", "unidentified", "n/a", "none"}
+                or (not has_program_cue and selection.classification_confidence < 0.5)
+            )
             resolved = resolve_prompt(
                 selected_key=selection.selected_prompt_key,
-                loan_type=selection.detected_loan_type,
+                loan_type=detected_lt,
                 transaction_type=selection.detected_transaction_type,
                 document_content=document_content or "",
                 prompts_override=available_prompts,
             )
             logger.info(
-                "Orchestrator selected audit prompt '%s' (detected: %s | %s)",
+                "Orchestrator selected audit prompt '%s' (detected: %s | %s | identified=%s)",
                 resolved["prompt_key"],
-                selection.detected_loan_type,
+                detected_lt,
                 selection.detected_transaction_type,
+                not is_unknown,
             )
             return {
                 **resolved,
-                "detected_loan_type": selection.detected_loan_type,
+                "detected_loan_type": "Unknown" if is_unknown else (detected_lt or resolved.get("loan_type", "Conventional")),
                 "detected_transaction_type": selection.detected_transaction_type,
                 "reasoning": selection.reasoning,
+                "loan_type_identified": not is_unknown,
+                "classification_confidence": float(selection.classification_confidence),
+                "needs_manual_review": is_unknown,
+                "clarification_message": (
+                    selection.clarification_message
+                    or "Loan type could not be confidently identified from the document. Please specify the loan program (Conventional, FHA, VA, USDA, Non-QM/DSCR, HELOC, or Second Lien) or flag for manual review."
+                ) if is_unknown else "",
             }
         except Exception as exc:
             logger.warning("Orchestrator LLM prompt selection failed (%s); falling back to rule-based selection.", exc)
+            if not has_program_cue:
+                return {
+                    "prompt_key": "",
+                    "prompt_label": "Manual Review",
+                    "columns": [],
+                    "prompt_text": "",
+                    "detected_loan_type": "Unknown",
+                    "detected_transaction_type": "Unknown",
+                    "reasoning": "Automatic classification failed and no recognizable mortgage loan program indicators were found.",
+                    "loan_type_identified": False,
+                    "classification_confidence": 0.15,
+                    "needs_manual_review": True,
+                    "clarification_message": "Unknown Loan Type: Please clarify whether this loan is Conventional, FHA, VA, USDA, Non-QM/DSCR, HELOC, or Second Lien before auditing.",
+                }
             resolved = resolve_prompt(
                 selected_key=None,
                 loan_type=user_instruction,
@@ -417,4 +458,8 @@ Return structured JSON adhering strictly to the AuditPromptSelection schema.
                 "detected_loan_type": resolved.get("loan_type", "General"),
                 "detected_transaction_type": resolved.get("transaction_type", "General"),
                 "reasoning": f"Selected matching prompt '{resolved['prompt_key']}' based on document indicators.",
+                "loan_type_identified": True,
+                "classification_confidence": 0.72,
+                "needs_manual_review": False,
+                "clarification_message": "",
             }

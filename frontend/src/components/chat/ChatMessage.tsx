@@ -44,6 +44,7 @@ interface ChatMessageProps {
     evidence?: unknown;
   };
   onRunAudit?: () => void;
+  onClarifyLoanType?: (loanType: string) => void;
   isAuditing?: boolean;
 }
 
@@ -456,6 +457,21 @@ function getStructuredResponse(content: string) {
     ? String(output?.answer ?? parsed?.answer ?? "").trim()
     : "";
 
+  const isLoanClarification =
+    output?.mode === "loan_clarification" ||
+    parsed?.mode === "loan_clarification";
+
+  const loanClarification = isLoanClarification
+    ? {
+        message: String(
+          output?.clarification_message ??
+            parsed?.clarification_message ??
+            "Loan type could not be identified automatically. Please clarify the loan type for audit."
+        ),
+        reasoning: String(output?.reasoning ?? parsed?.reasoning ?? ""),
+      }
+    : null;
+
   const auditRouting = isAuditRouting
     ? {
       selected_prompt_key: String(output?.selected_prompt_key || ""),
@@ -560,10 +576,24 @@ function getStructuredResponse(content: string) {
       available_downloads: cleanDownloadsMap(
         output?.available_downloads || parsed?.available_downloads || {}
       ),
+      rag_status: output?.rag_status ?? parsed?.rag_status ?? null,
+      rag_confidence:
+        typeof output?.rag_confidence === "number"
+          ? output.rag_confidence
+          : null,
+      compliance_escalation: Boolean(
+        output?.compliance_escalation ?? parsed?.compliance_escalation
+      ),
+      used_baseline_fallback: Boolean(
+        output?.used_baseline_fallback ?? parsed?.used_baseline_fallback
+      ),
+      grounded_guidelines: Array.isArray(output?.grounded_guidelines)
+        ? (output.grounded_guidelines as Array<Record<string, unknown>>)
+        : [],
     }
     : null;
 
-  if (!hasPlan && !hasResult && !isAudit && !isAuditRouting && !qaAnswer) {
+  if (!hasPlan && !hasResult && !isAudit && !isAuditRouting && !qaAnswer && !loanClarification) {
     return null;
   }
 
@@ -577,6 +607,7 @@ function getStructuredResponse(content: string) {
     isAuditRouting,
     auditRouting,
     qaAnswer,
+    loanClarification,
   };
 }
 
@@ -587,6 +618,7 @@ function getStructuredResponse(content: string) {
 export default function ChatMessage({
   message,
   onRunAudit,
+  onClarifyLoanType,
   isAuditing,
 }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
@@ -604,6 +636,7 @@ export default function ChatMessage({
   const audit = structured?.audit;
   const auditRouting = structured?.auditRouting;
   const qaAnswer = structured?.qaAnswer;
+  const loanClarification = structured?.loanClarification;
 
   const extractedFields: ExtractedField[] =
     result?.extracted_fields ?? [];
@@ -807,6 +840,29 @@ export default function ChatMessage({
                     </p>
                   )}
 
+                  {(audit.rag_status || (audit.grounded_guidelines && audit.grounded_guidelines.length > 0)) && (
+                    <div className="mt-2 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <strong>RAG Guidelines:</strong>
+                        <span className="chat-plan-code">
+                          {audit.compliance_escalation || audit.used_baseline_fallback
+                            ? "Compliance Fallback (Default US Baseline Rules)"
+                            : `Grounded (${audit.grounded_guidelines?.length || 0} rules${typeof audit.rag_confidence === "number" ? ` · ${(audit.rag_confidence * 100).toFixed(0)}%` : ""})`}
+                        </span>
+                      </div>
+                      {audit.grounded_guidelines && audit.grounded_guidelines.length > 0 && (
+                        <div className="text-[11px] text-slate-600">
+                          Sources:{" "}
+                          {audit.grounded_guidelines
+                            .slice(0, 4)
+                            .map((g) => String(g.source_title || ""))
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="chat-plan-group">
                     <p className="chat-plan-group-title">
                       <strong>Verification Summary:</strong>
@@ -893,6 +949,43 @@ export default function ChatMessage({
                       </div>
                     );
                   })()}
+                </div>
+              )}
+
+              {/* LOAN TYPE CLARIFICATION / MANUAL REVIEW GATE */}
+              {loanClarification && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-amber-900 font-semibold">
+                    <AlertTriangle size={16} />
+                    <span>Manual Review / Loan Type Clarification Needed</span>
+                  </div>
+                  <p className="text-sm text-amber-900">{loanClarification.message}</p>
+                  {loanClarification.reasoning && (
+                    <p className="text-xs text-amber-800">{loanClarification.reasoning}</p>
+                  )}
+                  {onClarifyLoanType && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {[
+                        "Conventional",
+                        "FHA",
+                        "VA",
+                        "USDA",
+                        "Non-QM / DSCR",
+                        "HELOC",
+                        "Closed-End Second Lien",
+                      ].map((lt) => (
+                        <button
+                          key={lt}
+                          type="button"
+                          disabled={Boolean(isAuditing)}
+                          onClick={() => onClarifyLoanType(lt)}
+                          className="px-2.5 py-1 rounded border border-amber-400 bg-white text-amber-900 text-xs font-semibold hover:bg-amber-100 disabled:opacity-50"
+                        >
+                          Audit as {lt}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 

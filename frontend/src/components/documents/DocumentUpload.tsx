@@ -47,7 +47,7 @@ export default function DocumentUpload() {
 
   const documentInfo = currentDocument as UploadedDocument | null;
 
-  const handleSelectFile = (file?: File) => {
+  const handleSelectFile = async (file?: File) => {
     if (!file) return;
 
     setError("");
@@ -56,12 +56,28 @@ export default function DocumentUpload() {
       file.type !== "application/pdf" &&
       !file.name.toLowerCase().endsWith(".pdf")
     ) {
-      setError("Only PDF files are supported.");
+      setError("Corrupted or unsupported file: only PDF files are supported. Please re-upload a valid PDF.");
+      return;
+    }
+
+    if (file.size === 0) {
+      setError("Uploaded PDF is empty (0 bytes). Please select a valid PDF.");
       return;
     }
 
     if (file.size > 50 * 1024 * 1024) {
       setError("File size exceeds the 50 MB limit.");
+      return;
+    }
+
+    try {
+      const header = await file.slice(0, 5).text();
+      if (header !== "%PDF-") {
+        setError("Corrupted or unsupported file: missing valid PDF header. Please re-upload a valid PDF.");
+        return;
+      }
+    } catch {
+      setError("Could not read the selected file. Please try uploading again.");
       return;
     }
 
@@ -71,7 +87,7 @@ export default function DocumentUpload() {
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    handleSelectFile(file);
+    void handleSelectFile(file);
     event.target.value = "";
   };
 
@@ -82,7 +98,7 @@ export default function DocumentUpload() {
     if (loading || currentDocument) return;
 
     const file = event.dataTransfer.files?.[0];
-    handleSelectFile(file);
+    void handleSelectFile(file);
   };
 
   const removeDocument = () => {
@@ -213,8 +229,15 @@ export default function DocumentUpload() {
       )}
 
       {error && (
-        <div className="upload-error">
-          {error}
+        <div className="upload-error flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            className="px-2.5 py-1 rounded bg-red-600 text-white text-xs font-semibold hover:bg-red-700 shrink-0"
+          >
+            Re-upload PDF
+          </button>
         </div>
       )}
     </div>

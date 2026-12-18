@@ -22,6 +22,145 @@ function estimatePdfPageCount(buffer: Buffer): number {
   return 1;
 }
 
+interface PdfValidationResult {
+  valid: boolean;
+  pageCount: number;
+  readableChars: number;
+  needsOcr: boolean;
+  reason?: string;
+}
+
+async function validatePdfBuffer(buffer: Buffer): Promise<PdfValidationResult> {
+  if (!buffer || buffer.length < 16) {
+    return {
+      valid: false,
+      pageCount: 0,
+      readableChars: 0,
+      needsOcr: false,
+      reason: "Uploaded PDF file is empty or too small.",
+    };
+  }
+
+  const header = buffer.subarray(0, 5).toString("latin1");
+  if (header !== "%PDF-") {
+    return {
+      valid: false,
+      pageCount: 0,
+      readableChars: 0,
+      needsOcr: false,
+      reason:
+        "Corrupted or unsupported file: missing valid %PDF- signature. Please re-upload a valid PDF.",
+    };
+  }
+
+  const latinText = buffer.toString("latin1");
+  if (/\/Encrypt\b/.test(latinText) && !/\/Filter\b/.test(latinText)) {
+    return {
+      valid: false,
+      pageCount: 0,
+      readableChars: 0,
+      needsOcr: false,
+      reason:
+        "Encrypted or password-protected PDF detected. Please upload an unlocked PDF.",
+    };
+  }
+
+  try {
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(buffer),
+      useSystemFonts: true,
+      disableFontFace: true,
+      verbosity: 0,
+    });
+    const pdfDoc = await loadingTask.promise;
+    const numPages = pdfDoc.numPages || 0;
+
+    if (numPages <= 0) {
+      await (pdfDoc as any).destroy?.();
+      return {
+        valid: false,
+        pageCount: 0,
+        readableChars: 0,
+        needsOcr: false,
+        reason: "PDF contains 0 readable pages. Please re-upload a valid document.",
+      };
+    }
+
+    let readableChars = 0;
+    const pagesToSample = Math.min(numPages, 5);
+    for (let pageNum = 1; pageNum <= pagesToSample; pageNum++) {
+      const page = await pdfDoc.getPage(pageNum);
+      const textContent = await page.getTextContent();
+      const pageText = textContent.items
+        .map((item: any) => (typeof item?.str === "string" ? item.str : ""))
+        .join(" ")
+        .trim();
+      readableChars += pageText.length;
+    }
+
+    await (pdfDoc as any).destroy?.();
+
+    return {
+      valid: true,
+      pageCount: numPages,
+      readableChars,
+      needsOcr: readableChars < 40,
+    };
+  } catch (err: any) {
+    const errName = String(err?.name || "");
+    const errMsg = String(err?.message || "");
+
+    if (
+      errName === "PasswordException" ||
+      /password/i.test(errMsg)
+    ) {
+      return {
+        valid: false,
+        pageCount: 0,
+        readableChars: 0,
+        needsOcr: false,
+        reason:
+          "Password-protected PDF cannot be read. Please upload an unlocked PDF.",
+      };
+    }
+
+    if (
+      errName === "InvalidPDFException" ||
+      /invalid pdf|corrupt|startxref|xref/i.test(errMsg)
+    ) {
+      return {
+        valid: false,
+        pageCount: 0,
+        readableChars: 0,
+        needsOcr: false,
+        reason:
+          "Corrupted or malformed PDF structure detected. Please re-upload a valid PDF.",
+      };
+    }
+
+    // Environment fallback (e.g., if workerless pdfjs fails to load in a restricted host)
+    const hasStructure = /\/Type\s*\/Page\b|\/Root\b|%%EOF/i.test(latinText);
+    if (!hasStructure) {
+      return {
+        valid: false,
+        pageCount: 0,
+        readableChars: 0,
+        needsOcr: false,
+        reason:
+          "Unreadable or corrupted PDF file. Please verify the file and re-upload.",
+      };
+    }
+
+    return {
+      valid: true,
+      pageCount: estimatePdfPageCount(buffer),
+      readableChars: 0,
+      needsOcr: true,
+    };
+  }
+}
+
 export async function POST(request: NextRequest) {
   let savedFilePath: string | null = null;
 
@@ -53,10 +192,44 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (file.size === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error_code: "CORRUPTED_OR_UNSUPPORTED_FILE",
+          retry_upload: true,
+          error: "Uploaded PDF file is empty. Please re-upload a valid PDF.",
+        },
+        { status: 422 }
+      );
+    }
+
     if (file.size > 50 * 1024 * 1024) {
       return NextResponse.json(
-        { success: false, error: "PDF size must not exceed 50 MB." },
+        {
+          success: false,
+          error_code: "CORRUPTED_OR_UNSUPPORTED_FILE",
+          retry_upload: true,
+          error: "PDF size must not exceed 50 MB.",
+        },
         { status: 400 }
+      );
+    }
+
+    const fileBuffer = Buffer.from(await file.arrayBuffer());
+    const validation = await validatePdfBuffer(fileBuffer);
+
+    if (!validation.valid) {
+      return NextResponse.json(
+        {
+          success: false,
+          error_code: "CORRUPTED_OR_UNSUPPORTED_FILE",
+          retry_upload: true,
+          error:
+            validation.reason ||
+            "Corrupted or unsupported PDF file. Please re-upload a valid document.",
+        },
+        { status: 422 }
       );
     }
 
@@ -68,10 +241,9 @@ export async function POST(request: NextRequest) {
     const storedFilename = `${Date.now()}_${sanitizedName}`;
     savedFilePath = path.join(uploadDir, storedFilename);
 
-    const fileBuffer = Buffer.from(await file.arrayBuffer());
     await fs.writeFile(savedFilePath, fileBuffer);
 
-    const pageCount = estimatePdfPageCount(fileBuffer);
+    const pageCount = validation.pageCount || estimatePdfPageCount(fileBuffer);
 
     // Save document metadata, storage_path, and instruction to PostgreSQL via Prisma
     const savedDoc = await prisma.documents.create({
@@ -95,6 +267,8 @@ export async function POST(request: NextRequest) {
         storage_path: savedDoc.storage_path,
         instruction: savedDoc.instruction,
         page_count: savedDoc.page_count,
+        readable_chars: validation.readableChars,
+        needs_ocr: validation.needsOcr,
         file_size: Number(savedDoc.file_size || file.size),
         document: {
           id: savedDoc.id,

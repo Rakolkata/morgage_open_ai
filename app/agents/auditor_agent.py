@@ -94,6 +94,7 @@ Evaluate only real evidence from the document and extracted fields; never fabric
         file_name: str | None = None,
         base_url: str = "",
         selected_prompt_info: dict[str, Any] | None = None,
+        rag_context: dict[str, Any] | None = None,
     ) -> AuditResult:
 
         prompt_info = selected_prompt_info or {}
@@ -138,22 +139,58 @@ Evaluate only real evidence from the document and extracted fields; never fabric
         if len(doc_str) > 12000:
             doc_str = doc_str[:12000] + "\n\n[... source document truncated for context budget ...]"
 
-        # Inject the Orchestrator-selected audit prompt directly into the Auditor's instructions
+        rag_ctx = rag_context if isinstance(rag_context, dict) else {}
+        rag_chunks = rag_ctx.get("guidelines") if isinstance(rag_ctx.get("guidelines"), list) else []
+        rag_status = str(rag_ctx.get("rag_status") or "").strip() or None
+        rag_confidence = rag_ctx.get("confidence")
+        compliance_escalation = bool(rag_ctx.get("compliance_escalation"))
+        used_baseline_fallback = bool(rag_ctx.get("used_baseline_fallback"))
+
+        rag_block = ""
+        if rag_chunks:
+            formatted_rules: list[str] = []
+            for idx, item in enumerate(rag_chunks[:8], start=1):
+                if not isinstance(item, dict):
+                    continue
+                src = item.get("source_title") or "US Guideline"
+                sec = item.get("section_ref") or ""
+                url = item.get("source_url") or ""
+                txt = item.get("chunk_text") or ""
+                score = item.get("score")
+                header = f"[{idx}] {src}" + (f" | {sec}" if sec else "") + (f" ({url})" if url else "")
+                if score is not None:
+                    header += f" [score={score}]"
+                formatted_rules.append(f"{header}\n{txt}")
+            if formatted_rules:
+                escalation_note = (
+                    "\nNOTE: Low RAG confidence triggered Default US Baseline Rules fallback; flag compliance review if needed.\n"
+                    if compliance_escalation or used_baseline_fallback
+                    else ""
+                )
+                rag_block = (
+                    "\n\n=== GROUNDED US MORTGAGE GUIDELINES (RAG SERVICE) ===\n"
+                    f"{escalation_note}"
+                    + "\n\n".join(formatted_rules)
+                    + "\n=== END GROUNDED US GUIDELINES ==="
+                )
+
+        # Inject the Orchestrator-selected audit prompt + grounded RAG guidelines directly into Auditor instructions
         dynamic_system_prompt = f"""
 You are the Auditor Agent executing the specific audit protocol selected by the Orchestrator Agent.
 
 === SELECTED AUDIT PROMPT ({selected_key}) ===
 {audit_prompt_text}
-=== END SELECTED AUDIT PROMPT ===
+=== END SELECTED AUDIT PROMPT ==={rag_block}
 
 EXECUTION INSTRUCTIONS:
 1. Follow EVERY routing instruction, phase, check, and guideline specified inside the SELECTED AUDIT PROMPT above.
-2. Base your entire audit strictly on the SOURCE DOCUMENT EVIDENCE and EXTRACTED DATA provided below. Do NOT invent generic or static results; cite actual values, document names, page numbers, missing items, or discrepancies found in THIS specific file.
-3. Set `columns` to EXACTLY these {len(expected_columns)} columns in exact left-to-right order:
+2. Ground your findings and regulatory citations (`Guideline Referenced` / citations) in the GROUNDED US MORTGAGE GUIDELINES above when present.
+3. Base your entire audit strictly on the SOURCE DOCUMENT EVIDENCE and EXTRACTED DATA provided below. Do NOT invent generic or static results; cite actual values, document names, page numbers, missing items, or discrepancies found in THIS specific file.
+4. Set `columns` to EXACTLY these {len(expected_columns)} columns in exact left-to-right order:
    {json.dumps(expected_columns)}
-4. Populate `rows` so each row corresponds to a check/phase/issue from the SELECTED AUDIT PROMPT, with `cells` containing exactly {len(expected_columns)} strings aligning 1-to-1 with `columns`.
-5. Set each row's `status` to one of: "ISSUE", "PASS", "MISSING", "N/A", "REVIEW_REQUIRED".
-6. Provide a concise `summary` describing what was audited under this prompt and set `verdict` ("PASSED", "EXCEPTIONS_FOUND", or "REVIEW_REQUIRED").
+5. Populate `rows` so each row corresponds to a check/phase/issue from the SELECTED AUDIT PROMPT, with `cells` containing exactly {len(expected_columns)} strings aligning 1-to-1 with `columns`.
+6. Set each row's `status` to one of: "ISSUE", "PASS", "MISSING", "N/A", "REVIEW_REQUIRED".
+7. Provide a concise `summary` describing what was audited under this prompt and set `verdict` ("PASSED", "EXCEPTIONS_FOUND", or "REVIEW_REQUIRED").
 
 Return ONLY structured JSON matching DynamicAuditOutput.
 """.strip()
@@ -284,6 +321,22 @@ Return ONLY structured JSON matching DynamicAuditOutput.
             exceptions=exception_count,
             missing_evidence=missing_count,
             findings=findings,
+            rag_status=rag_status,
+            rag_confidence=float(rag_confidence) if isinstance(rag_confidence, (int, float)) else None,
+            compliance_escalation=compliance_escalation,
+            used_baseline_fallback=used_baseline_fallback,
+            grounded_guidelines=[
+                {
+                    "id": g.get("id"),
+                    "source_title": g.get("source_title"),
+                    "section_ref": g.get("section_ref"),
+                    "source_url": g.get("source_url"),
+                    "score": g.get("score"),
+                    "is_baseline": bool(g.get("is_baseline")),
+                }
+                for g in rag_chunks[:8]
+                if isinstance(g, dict)
+            ],
         )
 
         # Always generate all 4 export files (Excel, JSON, XML, CSV) with audited data + extracted data

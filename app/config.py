@@ -51,6 +51,7 @@ class Settings:
     ollama_base_url: str = "http://localhost:11434/api/generate"
     ollama_api_key: str = "ollama"
     ollama_model: str = "qwen2.5:1.5b"
+    ollama_embedding_model: str = "embeddinggemma:latest"
 
     # Timeout configuration
     timeout_seconds: float = 120.0
@@ -60,6 +61,10 @@ class Settings:
     vllm_base_url: str = ""
     vllm_api_key: str = ""
     vllm_model: str = ""
+    vllm_embedding_base_url: str = ""
+    vllm_embedding_model: str = ""
+    vllm_embedding_api_key: str = ""
+    embedding_mode: str = ""
 
     # Optional document processing configuration
     max_upload_mb: int = 25
@@ -153,11 +158,16 @@ def get_settings() -> Settings:
         ollama_base_url=ollama_base_url,
         ollama_api_key=ollama_api_key,
         ollama_model=ollama_model,
+        ollama_embedding_model=os.getenv("OLLAMA_EMBEDDING_MODEL", "embeddinggemma:latest").strip(),
         timeout_seconds=timeout,
         vllm_timeout_seconds=timeout,
         vllm_base_url=os.getenv("VLLM_BASE_URL", "http://localhost:8000/v1").strip(),
         vllm_api_key=os.getenv("VLLM_API_KEY", "EMPTY").strip() or "EMPTY",
         vllm_model=os.getenv("VLLM_MODEL", "").strip() or ollama_model,
+        vllm_embedding_base_url=os.getenv("VLLM_EMBEDDING_BASE_URL", "").strip(),
+        vllm_embedding_model=os.getenv("VLLM_EMBEDDING_MODEL", "").strip(),
+        vllm_embedding_api_key=os.getenv("VLLM_EMBEDDING_API_KEY", "").strip(),
+        embedding_mode=os.getenv("EMBEDDING_MODE", "").strip().lower(),
         max_upload_mb=_int("MAX_UPLOAD_MB", 25, 1),
         max_pdf_pages=_int("MAX_PDF_PAGES", 300, 1),
         context_char_budget=_int("CONTEXT_CHAR_BUDGET", 12000, 2000),

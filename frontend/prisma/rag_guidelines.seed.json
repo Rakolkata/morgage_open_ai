@@ -1,0 +1,123 @@
+[
+  {
+    "id": "rag_va_001",
+    "loan_type": "VA (Veterans Affairs)",
+    "transaction_type": "VA IRRRL / Refinance - Cash-Out",
+    "source_title": "VA Lenders Handbook (VA Pamphlet 26-7)",
+    "source_url": "https://www.benefits.va.gov/WARMS/pam26_7.asp",
+    "section_ref": "Chapter 6 - VA Refinancing Loans (NTB, Seasoning, Fee Recoupment)",
+    "is_baseline": false,
+    "keywords": ["va", "irrrl", "cash-out", "ntb", "net tangible benefit", "seasoning", "210 days", "6 payments", "recoupment", "36 months", "discount points", "ltv"],
+    "chunk_text": "VA Pamphlet 26-7 Chapter 6: Every VA IRRRL and Cash-Out Refinance must satisfy Net Tangible Benefit (NTB) criteria (Fixed-to-Fixed IRRRL >= 0.50% rate drop; Fixed-to-ARM IRRRL >= 2.00% rate drop). Loan Seasoning requires BOTH >= 210 days from first payment due date to new closing date AND at least 6 consecutive monthly payments made (verified via payment ledger). Fee recoupment for Type I Cash-Outs and lower-P&I IRRRLs must not exceed 36 months. Discount points on IRRRLs are capped at 2 points (<=100% LTV for <=1 pt; <=90% LTV for >1 pt). Initial and Final Loan Comparison Statements and Home Equity Disclosures must be certified by the Veteran."
+  },
+  {
+    "id": "rag_va_002",
+    "loan_type": "VA (Veterans Affairs)",
+    "transaction_type": "Purchase / Refinance",
+    "source_title": "VA Lenders Handbook (VA Pamphlet 26-7)",
+    "source_url": "https://www.benefits.va.gov/WARMS/pam26_7.asp",
+    "section_ref": "Chapter 8 - Borrower Fees, Charges & COE / CRV",
+    "is_baseline": false,
+    "keywords": ["va", "coe", "crv", "26-0286", "26-0502", "non-allowable", "attorney fee", "settlement fee", "escrow fee", "funding fee"],
+    "chunk_text": "VA Pamphlet 26-7 Chapter 8: Veteran borrowers may not be charged VA-prohibited non-allowable closing fees (such as separate settlement, escrow, attorney, or document preparation fees when the 1% origination fee is charged). File must contain valid Certificate of Eligibility (COE), VA Form 26-0286 Loan Summary, VA Form 26-0502 Federal Collection Policy Notice, Certificate of Reasonable Value (CRV) / NOV supporting the loan amount, and accurate VA Funding Fee calculation."
+  },
+  {
+    "id": "rag_fha_001",
+    "loan_type": "FHA (Federal Housing Administration)",
+    "transaction_type": "Purchase / Refinance - Rate & Term / Cash-Out",
+    "source_title": "HUD Handbook 4000.1 - FHA Single Family Housing Policy",
+    "source_url": "https://www.hud.gov/program_offices/housing/sfh/handbook_4000-1",
+    "section_ref": "II.A - Origination through Post-Closing (92900-A, UFMIP/MIP, Cash-Out Limits)",
+    "is_baseline": false,
+    "keywords": ["fha", "hud 4000.1", "caivrs", "ldp", "gsa", "92900-a", "92900-lt", "ufmip", "mip", "500", "3.5%", "amendatory clause", "flip"],
+    "chunk_text": "HUD 4000.1: Mandatory file evidence includes clear CAIVRS authorization, LDP/GSA exclusion checks for all participants, fully executed 4-page HUD-92900-A, DE Underwriter-signed HUD-92900-LT matching final AUS, and Amendatory Clause / Real Estate Certification. Minimum Required Investment (MRI) for purchases is 3.5%. Rate/Term Refinances strictly cap cash back to borrower at $500 (excess must reduce principal). FHA Flip Rule requires a second appraisal for resales between 91 and 180 days where price increased >=100%. UFMIP and monthly MIP factors must align with FHA case assignment and LTV/term schedules."
+  },
+  {
+    "id": "rag_fha_002",
+    "loan_type": "FHA (Federal Housing Administration)",
+    "transaction_type": "FHA Streamline Refinance / Refinance",
+    "source_title": "HUD Handbook 4000.1 - FHA Refinance & Community Property Rules",
+    "source_url": "https://www.hud.gov/program_offices/housing/sfh/handbook_4000-1",
+    "section_ref": "II.A.8.d - Streamline Refinance, NTB, Spousal Debts",
+    "is_baseline": false,
+    "keywords": ["fha", "streamline", "ntb", "vvoe", "community property", "non-purchasing spouse", "92900-b", "payoff"],
+    "chunk_text": "HUD 4000.1 II.A.8.d: FHA Streamline Refinances must demonstrate Net Tangible Benefit (combined P&I + MIP reduction or term/ARM-to-fixed threshold) and include Verbal Verification of Employment (VVOE) unless final URLA shows no employer. Current payoff statement must match funding instructions with no unauthorized debts rolled in. In community property states (e.g., CA, TX, AZ, WA), credit report and debts of a non-purchasing spouse must be evaluated in DTI."
+  },
+  {
+    "id": "rag_conv_001",
+    "loan_type": "Conventional",
+    "transaction_type": "Purchase / Refinance - Rate & Term / Cash-Out",
+    "source_title": "Fannie Mae Selling Guide & Freddie Mac Single-Family Guide",
+    "source_url": "https://selling-guide.fanniemae.com/",
+    "section_ref": "Subpart B2/B3/B4 - Credit, DU/LP Tolerances, Refinance Cash-Out",
+    "is_baseline": false,
+    "keywords": ["conventional", "fannie mae", "freddie mac", "du", "lp", "120 days", "620", "dti", "3%", "50%", "2000", "2%", "ucdp"],
+    "chunk_text": "Fannie Mae / Freddie Mac Selling Guides: Tri-merge credit report and credit documents must be <=120 days old as of the Note date (minimum 620 score for standard eligibility). If undisclosed debts or income changes between underwriting and closing increase DTI by >=3% or push DTI >50%, the loan must be resubmitted to DU/LP. For Limited Cash-Out (Rate & Term) Refinances, cash back to borrower cannot exceed the lesser of 2% of loan amount or $2,000. Conventional appraisals require successful UCDP Submission Summary Report (SSR)."
+  },
+  {
+    "id": "rag_usda_001",
+    "loan_type": "USDA (Rural Development)",
+    "transaction_type": "Purchase / Streamlined Assist / Non-Streamline",
+    "source_title": "USDA RD Handbook HB-1-3555",
+    "source_url": "https://www.rd.usda.gov/resources/directives/handbooks",
+    "section_ref": "Chapter 5, 12, 16 - Guarantee/Annual Fees, 3555-18, GUS, Property Eligibility",
+    "is_baseline": false,
+    "keywords": ["usda", "hb-1-3555", "rural", "guarantee fee", "annual fee", "3555-18", "gus", "water", "septic", "mps"],
+    "chunk_text": "USDA HB-1-3555: Subject property must be in a USDA-eligible rural area per Rural Development eligibility map at commitment. Upfront Guarantee Fee and RD Annual Fee must be accurately calculated and disclosed on CD and Note. Signed/dated Conditional Commitment Form RD 3555-18 conditions must be satisfied prior to closing. Water/septic inspections and HUD Minimum Property Standards (MPS) health/safety compliance are mandatory. GUS resubmission is required if rate increased or assets dropped before closing."
+  },
+  {
+    "id": "rag_nonqm_001",
+    "loan_type": "Non-QM / Investment",
+    "transaction_type": "DSCR - Purchase / DSCR - Refinance",
+    "source_title": "US Non-QM / DSCR Investor Lending Standards",
+    "source_url": "https://www.consumerfinance.gov/rules-policy/regulations/1026/",
+    "section_ref": "Reg Z Business-Purpose Exemption (12 CFR 1026.3(a)) & DSCR Cash-Flow",
+    "is_baseline": false,
+    "keywords": ["dscr", "non-qm", "pitia", "1007", "1025", "lease", "prepayment penalty", "entity", "llc", "business purpose", "reserves"],
+    "chunk_text": "Non-QM / DSCR Program & 12 CFR 1026.3(a): Investment business-purpose DSCR loans are exempt from personal ATR/QM (W-2/paystub/personal DTI) when supported by a signed Business Purpose & Occupancy Affidavit. Recalculate DSCR = Gross Qualifying Rent (lower of executed lease or Form 1007/1025 Market Rent) / full PITIA and confirm minimum program ratio & 6-12 months PITIA reserves. For LLC/Entity vesting, verify Operating Agreement, Articles, Good Standing, and Personal Guaranty. Verify Prepayment Penalty Rider state legality and alignment across Note and CD."
+  },
+  {
+    "id": "rag_heloc_001",
+    "loan_type": "Second Liens & Home Equity",
+    "transaction_type": "HELOC (Revolving) / Closed-End Second Lien (Fixed)",
+    "source_title": "CFPB Regulation Z (Open-End HELOC) & Subordinate Lien Standards",
+    "source_url": "https://www.consumerfinance.gov/rules-policy/regulations/1026/40/",
+    "section_ref": "12 CFR 1026.40, 1026.15 (H-8/H-9 Rescission), HCLTV & DPA/Second Lien",
+    "is_baseline": false,
+    "keywords": ["heloc", "open-end", "reg z", "h-8", "h-9", "rescission", "hcltv", "cltv", "draw period", "second lien", "dpa", "hfa"],
+    "chunk_text": "Reg Z Open-End Credit (12 CFR 1026.40 / 1026.15): HELOCs are exempt from TRID LE/CD rules and instead require the Home Equity Brochure, early HELOC disclosures, Historical TIL, Draw Agreement matching Margin/Index/Floor/Ceiling, and Open-End Right to Cancel (Form H-8/H-9) with 3-day rescission wait before disbursement. CLTV/HCLTV must be calculated using maximum credit limit. For Closed-End Second Liens / DPA, first-lien and second-lien CDs must match on price/address/borrower/date, forgivability/balloon terms must be explicit on the Note, and no first-lien fees may be shifted to evade TRID tolerances."
+  },
+  {
+    "id": "rag_base_trid",
+    "loan_type": "General / Universal Prompts",
+    "transaction_type": "General",
+    "source_title": "CFPB TRID Rule (Regulation Z - 12 CFR 1026.19 & 1026.37/38)",
+    "source_url": "https://www.consumerfinance.gov/rules-policy/regulations/1026/19/",
+    "section_ref": "Baseline US Federal TRID Timing, Form H-24/H-25 & Tolerance Rules",
+    "is_baseline": true,
+    "keywords": ["trid", "le", "cd", "loan estimate", "closing disclosure", "tolerance", "0%", "10%", "3 business days", "7 business days", "apr", "tip", "baseline"],
+    "chunk_text": "US Baseline Federal Rule - TRID (12 CFR 1026.19, .37, .38): Initial Loan Estimate (Form H-24) and Special Information Booklet must be delivered <=3 business days after 6-item application and >=7 business days prior to consummation. Written Service Provider List (SPL) required with LE. Closing Disclosure (Form H-25) must be received >=3 business days before consummation; new 3-day wait triggered if APR changes >0.125% (>0.25% irregular), loan product changes, or prepayment penalty added. 0% tolerance applies to creditor/affiliate fees, transfer taxes, and non-shoppable items; 10% cumulative tolerance applies to shoppable services. Tolerance cures/refunds must occur within 60 days post-closing."
+  },
+  {
+    "id": "rag_base_atr_qm",
+    "loan_type": "General / Universal Prompts",
+    "transaction_type": "General",
+    "source_title": "CFPB Ability-to-Repay & Qualified Mortgage Rule (12 CFR 1026.43)",
+    "source_url": "https://www.consumerfinance.gov/rules-policy/regulations/1026/43/",
+    "section_ref": "Baseline US Federal ATR/QM, Points & Fees Caps, LO Comp & ECOA Appraisal",
+    "is_baseline": true,
+    "keywords": ["atr", "qm", "apor", "points and fees", "3%", "lo comp", "ecoa", "appraisal", "hmda", "hoepa", "hcml", "baseline"],
+    "chunk_text": "US Baseline Federal Rule - ATR/QM & ECOA (12 CFR 1026.43 & 1002.14): Closed-end consumer mortgages require verified Ability-to-Repay across 8 statutory factors. Safe-harbor/rebuttable QM loans disallow negative amortization, interest-only terms, >30-year terms, and points/fees exceeding tiered caps (3% for loans >=$137,958). Verify APR-APOR spread limits, LO compensation anti-steering/dual-comp bans, and ECOA appraisal delivery (>=3 business days before closing without charge, <=30 days if denied)."
+  },
+  {
+    "id": "rag_base_title_escrow",
+    "loan_type": "General / Universal Prompts",
+    "transaction_type": "General",
+    "source_title": "RESPA Reg X (12 CFR 1024.17), FDPA Flood Rules & Closing Instruments",
+    "source_url": "https://www.consumerfinance.gov/rules-policy/regulations/1024/17/",
+    "section_ref": "Baseline US Federal Escrow Cushion, Flood Insurance, Title & Legal Execution",
+    "is_baseline": true,
+    "keywords": ["escrow", "reg x", "1/6", "2 months", "ieas", "flood", "sfhdf", "title", "dot", "note", "mers", "4506-c", "vvoe", "baseline"],
+    "chunk_text": "US Baseline Federal Rule - RESPA Reg X, Flood & Closing Instruments: Initial Escrow Account Statement (IEAS) must match final CD and enforce the Reg X low-point cushion cap (<=1/6th of annual disbursements / 2 months). FEMA SFHDF required on every loan; Special Flood Hazard Areas require >=7-day notice and escrowed flood coverage. Borrower names, property address, legal description, loan amount, and dates must align across Note, Security Instrument (DOT/Mortgage), Title Policy, Final 1003, and CD. IRS 4506-C and VVOE (<=10 days of Note date) must be properly executed."
+  }
+]

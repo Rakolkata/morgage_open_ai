@@ -109,6 +109,11 @@ export default function ChatWindow() {
                   evidence: message.evidence,
                 }}
                 onRunAudit={() => void runAuditWorkflow()}
+                onClarifyLoanType={(loanType: string) =>
+                  void runAuditWorkflow(
+                    `Loan Type: ${loanType}. Audit this document strictly using ${loanType} guidelines.`
+                  )
+                }
                 isAuditing={loading}
               />
             ))}

@@ -6,6 +6,7 @@ import path from "path";
 import { Agent, fetch as undiciFetch, FormData as UndiciFormData } from "undici";
 import { getUploadDir, getExportsDir } from "@/lib/paths";
 import { logChatInteraction } from "@/lib/chatLogger";
+import { retrieveAndRerankGuidelines } from "@/lib/ragService";
 
 // Disable Undici's default 5-minute headersTimeout / bodyTimeout so long-running LLM requests wait until completion
 const fastApiAgent = new Agent({
@@ -35,6 +36,38 @@ const FASTAPI_URL = (
 
 const EXTRACTION_TASK =
   "Extract all critical mortgage values from the uploaded document.";
+
+/**
+ * Eagerly persist generated export files from volatile FastAPI backend onto cPanel local exports/.
+ */
+async function cacheExportFileFromFastApi(frontendUrl: string | null) {
+  if (!frontendUrl) return;
+  const match = frontendUrl.match(/\/api\/v1\/download\/([^?#]+)/);
+  if (!match) return;
+  const safeName = path.basename(decodeURIComponent(match[1]));
+  const exportsDir = getExportsDir();
+  const localPath = path.join(exportsDir, safeName);
+
+  try {
+    await fs.access(localPath);
+    return;
+  } catch {
+    // Not yet cached locally
+  }
+
+  try {
+    const res = await undiciFetch(
+      `${FASTAPI_URL}/api/v1/download/${encodeURIComponent(safeName)}`,
+      { method: "GET", dispatcher: fastApiAgent, signal: AbortSignal.timeout(30_000) }
+    );
+    if (!res.ok) return;
+    const buf = Buffer.from(await res.arrayBuffer());
+    await fs.mkdir(exportsDir, { recursive: true });
+    await fs.writeFile(localPath, buf);
+  } catch (err) {
+    console.warn(`Could not pre-cache export file ${safeName}:`, err);
+  }
+}
 
 // --------------------------------------------------
 // Auditor Prompts Helper (PostgreSQL via Prisma)
@@ -659,6 +692,7 @@ export async function POST(request: NextRequest) {
       const savedExtractionData = {
         extraction_plan: extractionPlan,
         extraction_result: normalizedExtractionResult,
+        extraction_validation: (extractorResponse?.agent_output as any)?.extraction_validation ?? null,
         fields: normalizedFields,
         missing_fields: normalizedMissingFields,
         warnings,
@@ -767,16 +801,39 @@ export async function POST(request: NextRequest) {
         }
       );
 
-      const routeOutput = getAgentOutput(routeResponse);
+      const routeOutput = getAgentOutput(routeResponse) || {};
+
+      // Dedicated cPanel RAG Guideline Retrieval (only after loan type is identified)
+      let ragContext = null;
+      if (
+        routeOutput.loan_type_identified !== false &&
+        !routeOutput.needs_manual_review
+      ) {
+        const extFields = Array.isArray(dataToInspect?.extracted_fields)
+          ? dataToInspect.extracted_fields
+          : [];
+        ragContext = await retrieveAndRerankGuidelines({
+          loanType: routeOutput.detected_loan_type,
+          transactionType: routeOutput.detected_transaction_type,
+          filename: document.filename,
+          extractedFields: extFields,
+          userHint: userMessage,
+        });
+      }
+
+      const enrichedRouteOutput = {
+        ...routeOutput,
+        rag_context: ragContext,
+      };
 
       const responsePayload = {
         success: true,
         answer:
           routeResponse.answer ??
-          JSON.stringify(routeOutput, null, 2),
+          JSON.stringify(enrichedRouteOutput, null, 2),
         agent_name:
           routeResponse.agent_name ?? "Orchestrator Agent",
-        agent_output: routeOutput,
+        agent_output: enrichedRouteOutput,
         model: routeResponse.model ?? null,
         file_name: routeResponse.file_name ?? document.filename,
         status: routeResponse.status ?? "success",
@@ -867,6 +924,30 @@ export async function POST(request: NextRequest) {
         allDbPromptsJson = JSON.stringify(dbPrompts);
       }
 
+      let ragContext =
+        body.rag_context ??
+        body.extra_data?.rag_context ??
+        null;
+
+      if (!ragContext) {
+        const extFields = Array.isArray(dataToAudit?.extracted_fields)
+          ? dataToAudit.extracted_fields
+          : [];
+        ragContext = await retrieveAndRerankGuidelines({
+          loanType:
+            (typeof body.detected_loan_type === "string"
+              ? body.detected_loan_type
+              : undefined) ?? matchedDbPrompt?.loan_type,
+          transactionType:
+            (typeof body.detected_transaction_type === "string"
+              ? body.detected_transaction_type
+              : undefined) ?? matchedDbPrompt?.transaction_type,
+          filename: document.filename,
+          extractedFields: extFields,
+          userHint: userMessage,
+        });
+      }
+
       const auditorResponse = await callFastAPI(
         "auditor",
         userMessage,
@@ -897,6 +978,7 @@ export async function POST(request: NextRequest) {
           custom_audit_prompt: isCustomAuditPrompt ? "true" : undefined,
           audit_prompt_text: auditPromptText,
           auditor_prompts: allDbPromptsJson,
+          rag_context: ragContext ? JSON.stringify(ragContext) : undefined,
         }
       );
 
@@ -919,6 +1001,9 @@ export async function POST(request: NextRequest) {
       for (const [fmt, u] of Object.entries(rawAvailableDownloads)) {
         cleanAvailableDownloads[fmt] = toFrontendDownloadUrl(u);
       }
+
+      // Eagerly persist primary Excel export on cPanel in case volatile Lambda restarts
+      await cacheExportFileFromFastApi(cleanPrimaryUrl);
 
       // Persist audit findings and frontend download URLs to document.extracted_data in PostgreSQL
       try {

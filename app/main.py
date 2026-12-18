@@ -17,7 +17,7 @@ from app.agents import (
 )
 from app.document import extract_text_from_file_bytes
 from app.errors import AppError, http_error
-from app.llm import LLMService, get_llm_service
+from app.llm import LLMService, get_embedding_service, get_llm_service
 from app.prompt_library import (
     extract_columns_from_text,
     get_prompt_by_key,
@@ -102,6 +102,40 @@ async def app_error_handler(request: Request, exc: AppError):
 )
 async def list_auditor_prompts():
     return {"success": True, "prompts": public_prompts()}
+
+
+@app.post(
+    "/api/v1/embeddings",
+    summary="Stateless text embedding endpoint using backend Ollama or vLLM",
+    description="Generates vector embeddings on the backend GPU/LLM server without persisting any database state.",
+)
+async def create_embeddings(request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON request body.")
+
+    raw_input = payload.get("input") or payload.get("texts") or payload.get("prompt")
+    if isinstance(raw_input, str):
+        texts = [raw_input.strip()] if raw_input.strip() else []
+    elif isinstance(raw_input, list):
+        texts = [str(item).strip() for item in raw_input if str(item).strip()]
+    else:
+        texts = []
+
+    if not texts:
+        raise HTTPException(status_code=400, detail="Field 'input' (string or list of strings) is required.")
+
+    requested_model = str(payload.get("model") or "").strip() or None
+    try:
+        embed_service = get_embedding_service()
+        result = await embed_service.embed(texts=texts, model=requested_model)
+        return {"success": True, **result}
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Embedding generation failed: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Embedding generation failed: {exc}")
 
 
 @app.get(
@@ -324,11 +358,13 @@ async def chat(
             if not plan_input and extracted_doc_text:
                 plan_input = prompt
 
-            result = await agent_instance.extract(
+            result, extraction_validation = await agent_instance.extract_with_validation(
                 extraction_plan=plan_input,
-                page_content=content_to_extract
+                page_content=content_to_extract,
+                max_retries=1,
             )
             output_dict = result.model_dump()
+            output_dict["extraction_validation"] = extraction_validation
             ans_text = json.dumps(output_dict, indent=2)
 
             return ChatResponse(
@@ -381,6 +417,10 @@ async def chat(
                 "detected_loan_type": selection_info.get("detected_loan_type") or selection_info.get("loan_type"),
                 "detected_transaction_type": selection_info.get("detected_transaction_type") or selection_info.get("transaction_type"),
                 "reasoning": selection_info.get("reasoning"),
+                "loan_type_identified": selection_info.get("loan_type_identified", True),
+                "classification_confidence": selection_info.get("classification_confidence", 0.9),
+                "needs_manual_review": selection_info.get("needs_manual_review", False),
+                "clarification_message": selection_info.get("clarification_message", ""),
                 "columns": selection_info.get("columns", []),
                 "prompt_text": selection_info.get("prompt_text", ""),
             }
@@ -423,9 +463,10 @@ async def chat(
                     filename=file_name,
                 )
                 extractor_instance = DataExtractorAgent(llm=llm)
-                extraction_result = await extractor_instance.extract(
+                extraction_result, _ = await extractor_instance.extract_with_validation(
                     extraction_plan=auto_plan.model_dump(),
-                    page_content=extracted_doc_text
+                    page_content=extracted_doc_text,
+                    max_retries=1,
                 )
                 extracted_data_obj = extraction_result.model_dump()
 
@@ -503,6 +544,17 @@ async def chat(
                     available_prompts=passed_prompts,
                 )
 
+            raw_rag = extra_form.get("rag_context") or extra_form.get("rag_guidelines")
+            rag_context_obj = None
+            if raw_rag:
+                if isinstance(raw_rag, str):
+                    try:
+                        rag_context_obj = json.loads(raw_rag)
+                    except Exception:
+                        rag_context_obj = None
+                elif isinstance(raw_rag, dict):
+                    rag_context_obj = raw_rag
+
             base_url = ""
 
             result = await agent_instance.audit(
@@ -512,6 +564,7 @@ async def chat(
                 file_name=file_name,
                 base_url=base_url,
                 selected_prompt_info=selected_prompt_info,
+                rag_context=rag_context_obj,
             )
             output_dict = result.model_dump()
 
