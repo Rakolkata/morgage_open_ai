@@ -51,6 +51,11 @@ export async function GET(
       filename: document.filename,
       fields: savedData?.fields ?? [],
       extraction_plan: savedData?.extraction_plan ?? null,
+      loan_type: savedData?.loan_type ?? savedData?.extraction_plan?.loan_type ?? null,
+      transaction_type:
+        savedData?.transaction_type ??
+        savedData?.extraction_plan?.transaction_type ??
+        null,
       missing_fields: savedData?.missing_fields ?? [],
       warnings: savedData?.warnings ?? [],
       audit_result: savedData?.audit_result ?? null,

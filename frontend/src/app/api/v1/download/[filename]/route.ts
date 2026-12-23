@@ -14,6 +14,7 @@ interface RouteContext {
 }
 
 const MIME_TYPES: Record<string, string> = {
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".json": "application/json",
   ".xml": "application/xml",

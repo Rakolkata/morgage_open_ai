@@ -200,9 +200,11 @@ CRITICAL RULES FOR DYNAMIC FIELD GENERATION:
 SCHEMA REQUIREMENTS:
 1. 'document_types': Choose one or more from ['LE', 'CD', '1003', 'OTHER'] based on the uploaded content.
 2. 'schema_name': Choose the primary schema name from the provided available_schemas (e.g. 'CD', 'LE', '1003', or 'OTHER').
-3. 'fields_to_extract': List ALL key fields dynamically discovered in THIS uploaded document (typically 6 to 15 relevant, non-empty field names matching what is actually in the PDF). NEVER return an empty list and NEVER blindly copy generic fields that do not appear in the document.
-4. 'instructions': Provide step-by-step extraction instructions referencing the actual section headings, tables, and page numbers (`PAGE X`) observed in THIS document.
-5. 'task': Summarize the extraction goal tailored to this exact document and user request.
+3. 'loan_type': Identify the mortgage loan program ONCE here from the uploaded document content (e.g. 'Conventional', 'FHA', 'VA', 'USDA', 'Non-QM / DSCR', 'HELOC', 'Closed-End Second Lien', or 'Unknown' if no recognizable mortgage program indicators appear). Downstream agents (Data Extractor and Auditor) will reuse this value instead of detecting it again.
+4. 'transaction_type': Identify the transaction type (e.g. 'Purchase', 'Refinance - Cash-Out', 'Refinance - Rate & Term', 'VA IRRRL', 'FHA Streamline', or 'General').
+5. 'fields_to_extract': List ALL key fields dynamically discovered in THIS uploaded document (typically 6 to 15 relevant, non-empty field names matching what is actually in the PDF). NEVER return an empty list and NEVER blindly copy generic fields that do not appear in the document.
+6. 'instructions': Provide step-by-step extraction instructions referencing the actual section headings, tables, and page numbers (`PAGE X`) observed in THIS document.
+7. 'task': Summarize the extraction goal tailored to this exact document and user request.
 
 Return structured output adhering strictly to the ExtractionPlan schema.
 """.strip()
@@ -326,16 +328,50 @@ Rules:
         filename: str | None = None,
         user_instruction: str = "",
         available_prompts: list[dict[str, Any]] | None = None,
+        known_loan_type: str | None = None,
+        known_transaction_type: str | None = None,
     ) -> dict[str, Any]:
         """
-        Inspect the uploaded mortgage document and extracted data, classify the Loan Type
-        and Transaction Type, and choose the single best audit prompt from the frontend-provided prompts.
+        Choose the single best audit prompt from the frontend-provided catalog.
+        When `known_loan_type` was already identified by the Orchestrator during
+        extraction planning, reuse it directly instead of re-classifying the loan type.
         """
         catalog_text = format_prompt_catalog_for_orchestrator(
             prompts_override=available_prompts
         )
 
-        routing_system_prompt = """
+        clean_known_loan = (known_loan_type or "").strip()
+        has_known_loan_type = clean_known_loan.lower() not in {
+            "",
+            "unknown",
+            "unidentified",
+            "general",
+            "n/a",
+            "none",
+        }
+        clean_known_tx = (known_transaction_type or "").strip()
+        has_known_tx = clean_known_tx.lower() not in {"", "unknown", "n/a", "none"}
+
+        if has_known_loan_type:
+            routing_system_prompt = f"""
+You are the Orchestrator Agent responsible for routing mortgage files to the single most relevant Post-Closing Audit Prompt.
+
+The loan type has ALREADY been identified during extraction planning:
+- Known Loan Type: {clean_known_loan}
+- Known Transaction Type: {clean_known_tx if has_known_tx else "General"}
+
+Your job:
+1. Do NOT re-detect or override the loan type. Keep `detected_loan_type` = "{clean_known_loan}", `loan_type_identified` = true, `needs_manual_review` = false.
+2. Keep `detected_transaction_type` = "{clean_known_tx}" if specified, or infer the best transaction subtype from the extracted data if currently "General".
+3. Choose the EXACT matching `selected_prompt_key` from the AUDITOR PROMPT CATALOG that best matches "{clean_known_loan}" and the document / extracted data:
+   - Use loan-program-specific prompts (VA, FHA, USDA, Non-QM/DSCR, HELOC, Second Lien, Conventional Refinance - Cash-Out) whenever matching.
+   - For Conventional Purchase, Conventional Rate & Term, or general loan summaries/disclosures where a General / Universal prompt fits better, pick the single most relevant General / Universal prompt.
+   - Return the EXACT string from `KEY:` as `selected_prompt_key`.
+
+Return structured JSON adhering strictly to the AuditPromptSelection schema.
+""".strip()
+        else:
+            routing_system_prompt = """
 You are the Orchestrator Agent responsible for routing mortgage files to the single most relevant Post-Closing Audit Prompt.
 
 Your job:
@@ -355,6 +391,13 @@ Return structured JSON adhering strictly to the AuditPromptSelection schema.
         parts: list[str] = []
         if filename:
             parts.append(f"### FILENAME:\n{filename}")
+
+        if has_known_loan_type:
+            parts.append(
+                f"### PRE-IDENTIFIED CLASSIFICATION (FROM EXTRACTION PLAN):\n"
+                f"Loan Type: {clean_known_loan}\n"
+                f"Transaction Type: {clean_known_tx if has_known_tx else 'General'}"
+            )
 
         if user_instruction and user_instruction.strip():
             parts.append(f"### USER REQUEST:\n{user_instruction.strip()}")
@@ -387,7 +430,7 @@ Return structured JSON adhering strictly to the AuditPromptSelection schema.
             "closing disclosure", "loan estimate", "1003", "urla", "trid",
         )
         combined_text = f"{user_instruction or ''} {document_content or ''}".lower()
-        has_program_cue = any(cue in combined_text for cue in known_program_cues)
+        has_program_cue = has_known_loan_type or any(cue in combined_text for cue in known_program_cues)
 
         try:
             selection: AuditPromptSelection = await self.llm.generate(
@@ -396,35 +439,50 @@ Return structured JSON adhering strictly to the AuditPromptSelection schema.
                 input_data=user_payload,
                 output_schema=AuditPromptSelection,
             )
-            detected_lt = (selection.detected_loan_type or "").strip()
-            is_unknown = (
-                not selection.loan_type_identified
-                or selection.needs_manual_review
-                or detected_lt.lower() in {"", "unknown", "unidentified", "n/a", "none"}
-                or (not has_program_cue and selection.classification_confidence < 0.5)
-            )
+            if has_known_loan_type:
+                detected_lt = clean_known_loan
+                detected_tx = (
+                    clean_known_tx
+                    if (has_known_tx and clean_known_tx.lower() != "general")
+                    else (selection.detected_transaction_type or clean_known_tx or "General")
+                )
+                is_unknown = False
+                conf = max(float(selection.classification_confidence or 0.9), 0.9)
+            else:
+                detected_lt = (selection.detected_loan_type or "").strip()
+                detected_tx = selection.detected_transaction_type
+                is_unknown = (
+                    not selection.loan_type_identified
+                    or selection.needs_manual_review
+                    or detected_lt.lower() in {"", "unknown", "unidentified", "n/a", "none"}
+                    or (not has_program_cue and selection.classification_confidence < 0.5)
+                )
+                conf = float(selection.classification_confidence)
+
             resolved = resolve_prompt(
                 selected_key=selection.selected_prompt_key,
                 loan_type=detected_lt,
-                transaction_type=selection.detected_transaction_type,
+                transaction_type=detected_tx,
                 document_content=document_content or "",
                 prompts_override=available_prompts,
             )
             logger.info(
-                "Orchestrator selected audit prompt '%s' (detected: %s | %s | identified=%s)",
+                "Orchestrator selected audit prompt '%s' (detected: %s | %s | identified=%s | reused_plan_loan_type=%s)",
                 resolved["prompt_key"],
                 detected_lt,
-                selection.detected_transaction_type,
+                detected_tx,
                 not is_unknown,
+                has_known_loan_type,
             )
             return {
                 **resolved,
                 "detected_loan_type": "Unknown" if is_unknown else (detected_lt or resolved.get("loan_type", "Conventional")),
-                "detected_transaction_type": selection.detected_transaction_type,
+                "detected_transaction_type": detected_tx,
                 "reasoning": selection.reasoning,
                 "loan_type_identified": not is_unknown,
-                "classification_confidence": float(selection.classification_confidence),
+                "classification_confidence": conf,
                 "needs_manual_review": is_unknown,
+                "reused_extraction_plan_loan_type": has_known_loan_type,
                 "clarification_message": (
                     selection.clarification_message
                     or "Loan type could not be confidently identified from the document. Please specify the loan program (Conventional, FHA, VA, USDA, Non-QM/DSCR, HELOC, or Second Lien) or flag for manual review."
@@ -444,22 +502,30 @@ Return structured JSON adhering strictly to the AuditPromptSelection schema.
                     "loan_type_identified": False,
                     "classification_confidence": 0.15,
                     "needs_manual_review": True,
+                    "reused_extraction_plan_loan_type": False,
                     "clarification_message": "Unknown Loan Type: Please clarify whether this loan is Conventional, FHA, VA, USDA, Non-QM/DSCR, HELOC, or Second Lien before auditing.",
                 }
+            fallback_lt = clean_known_loan if has_known_loan_type else user_instruction
+            fallback_tx = clean_known_tx if has_known_tx else user_instruction
             resolved = resolve_prompt(
                 selected_key=None,
-                loan_type=user_instruction,
-                transaction_type=user_instruction,
+                loan_type=fallback_lt,
+                transaction_type=fallback_tx,
                 document_content=document_content or "",
                 prompts_override=available_prompts,
             )
             return {
                 **resolved,
-                "detected_loan_type": resolved.get("loan_type", "General"),
-                "detected_transaction_type": resolved.get("transaction_type", "General"),
-                "reasoning": f"Selected matching prompt '{resolved['prompt_key']}' based on document indicators.",
+                "detected_loan_type": clean_known_loan if has_known_loan_type else resolved.get("loan_type", "General"),
+                "detected_transaction_type": clean_known_tx if has_known_tx else resolved.get("transaction_type", "General"),
+                "reasoning": (
+                    f"Reused loan type '{clean_known_loan}' from extraction plan and selected prompt '{resolved['prompt_key']}'."
+                    if has_known_loan_type
+                    else f"Selected matching prompt '{resolved['prompt_key']}' based on document indicators."
+                ),
                 "loan_type_identified": True,
-                "classification_confidence": 0.72,
+                "classification_confidence": 0.9 if has_known_loan_type else 0.72,
                 "needs_manual_review": False,
+                "reused_extraction_plan_loan_type": has_known_loan_type,
                 "clarification_message": "",
             }

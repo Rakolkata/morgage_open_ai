@@ -30,6 +30,16 @@ class ExtractionPlan(BaseModel):
         description="Selected schema name, e.g. 'CD', 'LE', '1003', or 'OTHER'"
     )
 
+    loan_type: str | None = Field(
+        default=None,
+        description="Detected mortgage loan program (e.g. 'Conventional', 'FHA', 'VA', 'USDA', 'Non-QM / DSCR', 'HELOC', 'Closed-End Second Lien', or 'Unknown' if not identifiable)"
+    )
+
+    transaction_type: str | None = Field(
+        default=None,
+        description="Detected transaction type (e.g. 'Purchase', 'Refinance - Cash-Out', 'Refinance - Rate & Term', 'VA IRRRL', 'FHA Streamline', or 'General')"
+    )
+
     fields_to_extract: list[str] = Field(
         ...,
         min_length=1,
@@ -163,6 +173,38 @@ class DynamicAuditRow(BaseModel):
     )
 
 
+class LoanSummaryDetails(BaseModel):
+
+    loan_number: str | None = Field(default=None, description="Loan Number")
+    agency_case_no: str | None = Field(default=None, description="Agency Case No (FHA/VA/USDA)")
+    application_date: str | None = Field(default=None, description="Application Date")
+    approval_date: str | None = Field(default=None, description="Approval Date")
+    borrower_names: str | None = Field(default=None, description="Borrower I & Borrower II")
+    property_address: str | None = Field(default=None, description="Subject Property Address")
+    sales_price: str | None = Field(default=None, description="Sales / Purchase Price")
+    loan_amount: str | None = Field(default=None, description="Loan Amount (1st MTG)")
+    appraised_value: str | None = Field(default=None, description="Appraised Value")
+    loan_type: str | None = Field(default=None, description="Loan Type")
+    ltv_cltv: str | None = Field(default=None, description="LTV / CLTV")
+    interest_rate: str | None = Field(default=None, description="Note Interest Rate")
+    term_months: str | None = Field(default=None, description="Term / Months")
+    occupancy_status: str | None = Field(default=None, description="Occupancy Status")
+    le_issued_date: str | None = Field(default=None, description="LE Issued Date")
+    cd_received_date: str | None = Field(default=None, description="CD Received Date")
+    close_date: str | None = Field(default=None, description="Close / Closing Date")
+    originator: str | None = Field(default=None, description="Loan Originator")
+    lender: str | None = Field(default=None, description="Lender Name")
+    title_escrow: str | None = Field(default=None, description="Title / Escrow Company")
+    processor: str | None = Field(default=None, description="Processor")
+    underwriter: str | None = Field(default=None, description="Underwriter")
+    appraiser: str | None = Field(default=None, description="Appraiser")
+    credit_score: str | None = Field(default=None, description="Credit Score")
+    ratios_front_back: str | None = Field(default=None, description="Ratios (Front/Back DTI)")
+    auto_underwriting: str | None = Field(default=None, description="Auto Underwriting (DU/LP/GUS)")
+    occupancy_check: str | None = Field(default=None, description="Occupancy Check")
+    qm_status: str | None = Field(default=None, description="QM Status")
+
+
 class DynamicAuditOutput(BaseModel):
 
     summary: str = Field(
@@ -177,6 +219,11 @@ class DynamicAuditOutput(BaseModel):
     ] = Field(
         default="REVIEW_REQUIRED",
         description="Overall compliance verdict for the audited loan file"
+    )
+
+    loan_summary: LoanSummaryDetails | None = Field(
+        default=None,
+        description="Loan summary metadata extracted strictly from the uploaded document for the Individual Loan Summary (AUDIT) table"
     )
 
     columns: list[str] = Field(
@@ -230,6 +277,28 @@ class AuditResult(BaseModel):
 
     verdict: str | None = None
 
+    loan_summary: dict[str, str | None] = Field(default_factory=dict)
+
+    overall_risk_level: str | None = Field(
+        default=None,
+        description="Overall loan risk rating derived from pc_checklists: Low, Moderate, or High"
+    )
+
+    overall_risk_score: int | None = Field(
+        default=None,
+        description="Numeric risk score derived from pc_checklists: 1 (Low), 2 (Moderate), or 3 (High)"
+    )
+
+    overall_risk_label: str | None = Field(
+        default=None,
+        description="Formatted risk label: '(1) Low', '(2) Moderate', or '(3) High'"
+    )
+
+    risk_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="Counts of actionable findings per risk level: {low, moderate, high}"
+    )
+
     columns: list[str] = Field(default_factory=list)
 
     rows: list[dict[str, Any]] = Field(default_factory=list)
@@ -251,7 +320,7 @@ class AuditResult(BaseModel):
 
     file_format: str | None = Field(
         default=None,
-        description="Desired file format generated (e.g. excel, json, xml, csv)"
+        description="Desired file format generated (docx)"
     )
 
     export_filename: str | None = Field(

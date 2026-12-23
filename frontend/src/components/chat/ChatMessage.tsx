@@ -15,6 +15,10 @@ import {
 
 import { useState } from "react";
 import type { ReactNode } from "react";
+import AuditDocxPreview, {
+  formatRiskLabel,
+  getRiskBadgeClasses,
+} from "./AuditDocxPreview";
 
 // ------------------------------------
 // Types
@@ -294,6 +298,7 @@ function getStructuredResponse(content: string) {
     } else {
       // Check if it's an Auditor markdown text report with Verification Summary
       const isAuditorText =
+        content.includes("Individual Loan Summary (AUDIT)") ||
         content.includes("Auditor Agent Report") ||
         content.includes("Verification Summary") ||
         /Total Checks:?\*?\*?\s*\d+/i.test(content);
@@ -312,12 +317,13 @@ function getStructuredResponse(content: string) {
           content.match(/(?:Download Link|Direct Browser URL):?\*?\*?\s*(?:\[[^\]]+\]\()?(https?:\/\/[^\s)]+|\/api\/v1\/download\/[^\s)]+)/i);
 
         const availDownloads: Record<string, string> = {};
-        const availRegex = /\[([A-Za-z0-9]+)(?:\s+Report)?\]\(([^)]+)\)/gi;
+        const availRegex = /\[([^\]]+)\]\(([^)]+)\)/gi;
         let m;
         while ((m = availRegex.exec(content)) !== null) {
-          const key = m[1].toLowerCase().replace(/\s+report$/, "");
-          if (["excel", "json", "xml", "csv", "xlsx"].includes(key)) {
-            availDownloads[key === "xlsx" ? "excel" : key] = m[2];
+          const rawLabel = m[1].toLowerCase();
+          const url = m[2];
+          if (rawLabel.includes("docx") || rawLabel.includes("word") || url.toLowerCase().endsWith(".docx")) {
+            availDownloads.docx = url;
           }
         }
 
@@ -327,10 +333,10 @@ function getStructuredResponse(content: string) {
         const missing = missingMatch ? parseInt(missingMatch[1], 10) : undefined;
         const verdict = verdictMatch ? verdictMatch[1].replace(/[*`~]/g, "").trim() : undefined;
         const fileName = docMatch ? docMatch[1].replace(/[*`~]/g, "").trim() : null;
-        const fmt = fmtMatch ? fmtMatch[1].trim().toLowerCase() : "excel";
+        const fmt = fmtMatch ? fmtMatch[1].trim().toLowerCase() : "docx";
         const primaryDl = dlMatch
           ? (dlMatch[2] || dlMatch[1])
-          : (availDownloads[fmt] || Object.values(availDownloads)[0] || null);
+          : (availDownloads.docx || availDownloads[fmt] || Object.values(availDownloads)[0] || null);
 
         const syntheticAudit = {
           total_checks: totalChecks,
@@ -512,6 +518,36 @@ function getStructuredResponse(content: string) {
       orchestrator_reasoning:
         output?.orchestrator_reasoning ?? parsed?.orchestrator_reasoning ?? null,
       summary: output?.summary ?? parsed?.summary ?? null,
+      loan_summary:
+        output?.loan_summary && typeof output.loan_summary === "object"
+          ? (output.loan_summary as Record<string, string | null>)
+          : parsed?.loan_summary && typeof parsed.loan_summary === "object"
+            ? (parsed.loan_summary as Record<string, string | null>)
+            : null,
+      overall_risk_level:
+        typeof output?.overall_risk_level === "string"
+          ? output.overall_risk_level
+          : typeof parsed?.overall_risk_level === "string"
+            ? parsed.overall_risk_level
+            : null,
+      overall_risk_score:
+        typeof output?.overall_risk_score === "number"
+          ? output.overall_risk_score
+          : typeof parsed?.overall_risk_score === "number"
+            ? parsed.overall_risk_score
+            : null,
+      overall_risk_label:
+        typeof output?.overall_risk_label === "string"
+          ? output.overall_risk_label
+          : typeof parsed?.overall_risk_label === "string"
+            ? parsed.overall_risk_label
+            : null,
+      risk_counts:
+        output?.risk_counts && typeof output.risk_counts === "object"
+          ? (output.risk_counts as { low?: number; moderate?: number; high?: number })
+          : parsed?.risk_counts && typeof parsed.risk_counts === "object"
+            ? (parsed.risk_counts as { low?: number; moderate?: number; high?: number })
+            : null,
       columns: Array.isArray(output?.columns)
         ? (output.columns as string[])
         : Array.isArray(parsed?.columns)
@@ -567,7 +603,7 @@ function getStructuredResponse(content: string) {
         output?.file_format ??
         parsed?.file_format ??
         parsed?.download_format ??
-        "excel",
+        "docx",
       download_url: cleanDownloadUrl(
         output?.download_url ?? parsed?.download_url ?? null
       ),
@@ -831,6 +867,23 @@ export default function ChatMessage({
                           <span className="chat-plan-code">{audit.verdict}</span>
                         </p>
                       )}
+                      {(audit.overall_risk_label || audit.overall_risk_level) && (
+                        <p>
+                          <strong>Overall Risk:</strong>{" "}
+                          <span
+                            className={`inline-flex items-center rounded border px-1.5 py-0.5 text-xs font-bold ${getRiskBadgeClasses(
+                              audit.overall_risk_level,
+                              audit.overall_risk_score
+                            )}`}
+                          >
+                            {formatRiskLabel(
+                              audit.overall_risk_label,
+                              audit.overall_risk_level,
+                              audit.overall_risk_score
+                            )}
+                          </span>
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -875,31 +928,17 @@ export default function ChatMessage({
                     </ul>
                   </div>
 
-                  {/* DYNAMIC PROMPT-DRIVEN AUDIT TABLE */}
-                  {Array.isArray(audit.columns) &&
-                    audit.columns.length > 0 &&
-                    Array.isArray(audit.rows) &&
-                    audit.rows.length > 0 ? (
-                    <div className="chat-table-wrapper mt-2">
-                      <table className="chat-table">
-                        <thead>
-                          <tr>
-                            {audit.columns.map((col: string, cIdx: number) => (
-                              <th key={cIdx}>{col}</th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {audit.rows.map((row: Record<string, unknown>, rIdx: number) => (
-                            <tr key={rIdx}>
-                              {audit.columns.map((col: string, cIdx: number) => (
-                                <td key={cIdx}>{String(row?.[col] ?? "—")}</td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                  {/* INDIVIDUAL LOAN SUMMARY & QUALITY CONTROL RESULTS (Test Audit.docx Style) */}
+                  {(audit.loan_summary || (Array.isArray(audit.rows) && audit.rows.length > 0)) ? (
+                    <AuditDocxPreview
+                      loanSummary={audit.loan_summary}
+                      columns={audit.columns}
+                      rows={audit.rows}
+                      overallRiskLabel={audit.overall_risk_label}
+                      overallRiskLevel={audit.overall_risk_level}
+                      overallRiskScore={audit.overall_risk_score}
+                      summaryText={audit.summary}
+                    />
                   ) : (
                     Array.isArray(audit.findings) &&
                     audit.findings.length > 0 &&
@@ -921,29 +960,29 @@ export default function ChatMessage({
                     )
                   )}
 
-                  {/* EXCEL EXPORT OPTION (Audit Report + Extracted Data) */}
+                  {/* WORD (.DOCX) EXPORT OPTION */}
                   {(() => {
-                    const excelUrl =
-                      availableDownloads?.excel ||
-                      (String(downloadFormat).toLowerCase() === "excel" ? downloadUrl : "") ||
-                      (downloadUrl?.toLowerCase().endsWith(".xlsx") ? downloadUrl : "");
+                    const docxUrl =
+                      availableDownloads?.docx ||
+                      (String(downloadFormat).toLowerCase() === "docx" ? downloadUrl : "") ||
+                      (downloadUrl?.toLowerCase().endsWith(".docx") ? downloadUrl : "");
 
-                    if (!excelUrl) return null;
+                    if (!docxUrl) return null;
 
                     return (
                       <div className="chat-plan-group">
                         <p className="chat-plan-group-title">
-                          <strong>Export Audit Report &amp; Extracted Data:</strong>
+                          <strong>Export Audit Report (Word):</strong>
                         </p>
                         <div className="chat-audit-links">
                           <a
-                            href={String(excelUrl)}
+                            href={String(docxUrl)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="chat-audit-link-secondary"
                           >
                             <Download size={13} />
-                            Download Report
+                            Download Word Report (.docx)
                           </a>
                         </div>
                       </div>
@@ -1032,6 +1071,24 @@ export default function ChatMessage({
                         <strong>Schema:</strong>{" "}
                         <span className="chat-plan-code">
                           {schemaName}
+                        </span>
+                      </p>
+                    )}
+
+                    {plan?.loan_type && (
+                      <p>
+                        <strong>Loan Type:</strong>{" "}
+                        <span className="chat-plan-code">
+                          {String(plan.loan_type)}
+                        </span>
+                      </p>
+                    )}
+
+                    {plan?.transaction_type && (
+                      <p>
+                        <strong>Transaction:</strong>{" "}
+                        <span className="chat-plan-code">
+                          {String(plan.transaction_type)}
                         </span>
                       </p>
                     )}
@@ -1222,30 +1279,30 @@ export default function ChatMessage({
                 </div>
               )}
 
-              {/* DOWNLOAD SECTION (Non-audit responses - Excel only) */}
+              {/* DOWNLOAD SECTION (Non-audit responses - Word .docx only) */}
               {!audit && (() => {
-                const excelUrl =
-                  availableDownloads?.excel ||
-                  (String(downloadFormat).toLowerCase() === "excel" ? downloadUrl : "") ||
-                  (downloadUrl?.toLowerCase().endsWith(".xlsx") ? downloadUrl : "");
+                const docxUrl =
+                  availableDownloads?.docx ||
+                  (String(downloadFormat).toLowerCase() === "docx" ? downloadUrl : "") ||
+                  (downloadUrl?.toLowerCase().endsWith(".docx") ? downloadUrl : "");
 
-                if (!excelUrl) return null;
+                if (!docxUrl) return null;
 
                 return (
                   <div className="chat-audit-download-box">
                     <div className="chat-audit-download-title">
                       <Download size={14} />
-                      <span>Download Excel Report</span>
+                      <span>Download Word Report</span>
                     </div>
                     <div className="chat-audit-btn-group">
                       <a
-                        href={excelUrl}
+                        href={docxUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="chat-audit-btn primary"
                       >
                         <Download size={13} />
-                        <span>Download Excel (.xlsx)</span>
+                        <span>Download Word Report (.docx)</span>
                       </a>
                     </div>
                   </div>
@@ -1311,33 +1368,33 @@ export default function ChatMessage({
                     parsedFallback.available_downloads ||
                     nestedAnswer?.available_downloads;
 
-                  const fallbackExcelUrl =
-                    availDls?.excel ||
-                    (String(dlFormat).toLowerCase() === "excel" ? dlUrl : "") ||
-                    (typeof dlUrl === "string" && dlUrl.toLowerCase().endsWith(".xlsx") ? dlUrl : "");
+                  const fallbackDocxUrl =
+                    availDls?.docx ||
+                    (String(dlFormat).toLowerCase() === "docx" ? dlUrl : "") ||
+                    (typeof dlUrl === "string" && dlUrl.toLowerCase().endsWith(".docx") ? dlUrl : "");
 
                   const readableData =
                     nestedAnswer ?? parsedFallback;
 
                   return (
                     <div className="space-y-3">
-                      {fallbackExcelUrl && (
+                      {fallbackDocxUrl && (
                         <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-4 mb-2">
                           <div className="flex items-center gap-2 mb-2">
                             <Download size={18} className="text-blue-600" />
                             <h4 className="font-semibold text-blue-900 text-sm">
-                              Download Audited Data
+                              Download Audit Report
                             </h4>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             <a
-                              href={fallbackExcelUrl}
+                              href={fallbackDocxUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition"
                             >
                               <Download size={13} />
-                              Download Excel (.xlsx)
+                              Download Word Report (.docx)
                             </a>
                           </div>
                         </div>

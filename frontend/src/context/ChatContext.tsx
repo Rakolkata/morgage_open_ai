@@ -76,6 +76,11 @@ export interface AuditResultData {
   transaction_type?: string | null;
   orchestrator_reasoning?: string | null;
   summary?: string | null;
+  loan_summary?: Record<string, string | null> | null;
+  overall_risk_level?: string | null;
+  overall_risk_score?: number | null;
+  overall_risk_label?: string | null;
+  risk_counts?: { low?: number; moderate?: number; high?: number } | null;
   columns?: string[];
   rows?: Array<Record<string, unknown>>;
   total_checks?: number;
@@ -306,7 +311,7 @@ export function ChatProvider({
         setAuditResult({
           ...result.audit_result,
           download_url: result.download_url || result.audit_result.download_url || null,
-          file_format: result.download_format || result.audit_result.file_format || "excel",
+          file_format: result.download_format || result.audit_result.file_format || "docx",
           available_downloads: result.available_downloads || result.audit_result.available_downloads || {},
         });
       } else {

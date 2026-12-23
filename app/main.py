@@ -34,6 +34,35 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def _has_existing_extracted_data(data: object) -> tuple[bool, int]:
+    """Return (True, count) when data already contains extracted fields from Data Extractor."""
+    if not data:
+        return False, 0
+    if isinstance(data, dict):
+        fields = data.get("extracted_fields") or data.get("fields")
+        if isinstance(fields, list) and len(fields) > 0:
+            return True, len(fields)
+        nested = data.get("extraction_result")
+        if isinstance(nested, dict):
+            nested_fields = nested.get("extracted_fields") or nested.get("fields")
+            if isinstance(nested_fields, list) and len(nested_fields) > 0:
+                return True, len(nested_fields)
+        non_meta = {
+            k: v for k, v in data.items()
+            if k not in {"extraction_plan", "warnings", "missing_fields", "documents", "updated_at", "audit_result"}
+            and v is not None
+            and str(v).strip() != ""
+        }
+        if non_meta:
+            return True, len(non_meta)
+        return False, 0
+    if isinstance(data, list) and len(data) > 0:
+        return True, len(data)
+    if isinstance(data, str) and data.strip():
+        return True, 1
+    return False, 0
+
+
 def _parse_json_list_field(value: object) -> list | None:
     if not value:
         return None
@@ -140,7 +169,7 @@ async def create_embeddings(request: Request):
 
 @app.get(
     "/api/v1/download/{file_name}",
-    summary="Download exported audit report (Excel, JSON, XML, CSV)",
+    summary="Download exported Word (.docx) audit report",
     description="Browser-accessible download endpoint for audited reports. Returns attachment with proper Content-Disposition header."
 )
 @app.get("/downloads/{file_name}", include_in_schema=False)
@@ -152,6 +181,7 @@ async def download_audit_export(file_name: str):
 
     ext = target.suffix.lower()
     media_map = {
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         ".json": "application/json",
         ".xml": "application/xml",
@@ -402,6 +432,16 @@ async def chat(
             passed_prompts = _parse_json_list_field(
                 extra_form.get("auditor_prompts") or extra_form.get("prompts")
             )
+            known_loan_type = str(
+                extra_form.get("known_loan_type")
+                or extra_form.get("detected_loan_type")
+                or ""
+            ).strip() or None
+            known_tx_type = str(
+                extra_form.get("known_transaction_type")
+                or extra_form.get("detected_transaction_type")
+                or ""
+            ).strip() or None
 
             selection_info = await orchestrator.select_audit_prompt(
                 document_content=doc_content_input,
@@ -409,6 +449,8 @@ async def chat(
                 filename=file_name,
                 user_instruction=prompt,
                 available_prompts=passed_prompts,
+                known_loan_type=known_loan_type,
+                known_transaction_type=known_tx_type,
             )
 
             output_dict = {
@@ -420,6 +462,7 @@ async def chat(
                 "loan_type_identified": selection_info.get("loan_type_identified", True),
                 "classification_confidence": selection_info.get("classification_confidence", 0.9),
                 "needs_manual_review": selection_info.get("needs_manual_review", False),
+                "reused_extraction_plan_loan_type": bool(selection_info.get("reused_extraction_plan_loan_type")),
                 "clarification_message": selection_info.get("clarification_message", ""),
                 "columns": selection_info.get("columns", []),
                 "prompt_text": selection_info.get("prompt_text", ""),
@@ -453,9 +496,15 @@ async def chat(
                 else:
                     extracted_data_obj = raw_ext
 
-            # If no extracted data provided, dynamically plan & extract data from document automatically
-            if not extracted_data_obj and extracted_doc_text:
-                logger.info("Auditor: Dynamically planning and auto-extracting fields from attached document before audit...")
+            # Reuse already-extracted data when available — only auto-extract if nothing was extracted yet
+            has_ext, ext_count = _has_existing_extracted_data(extracted_data_obj)
+            if has_ext:
+                logger.info(
+                    "Auditor: Reusing %d existing extracted field(s)/entry(ies) — skipping re-extraction.",
+                    ext_count,
+                )
+            elif extracted_doc_text:
+                logger.info("Auditor: No existing extracted data found; dynamically planning and auto-extracting fields before audit...")
                 auto_orchestrator = OrchestratorAgent(llm=llm)
                 auto_plan = await auto_orchestrator.prepare_extraction(
                     guideline="Identify all key document-specific fields required for a post-closing audit of this file.",
@@ -472,6 +521,17 @@ async def chat(
 
             if not extracted_data_obj:
                 extracted_data_obj = prompt
+
+            known_loan_type = str(
+                extra_form.get("known_loan_type")
+                or extra_form.get("detected_loan_type")
+                or ""
+            ).strip() or None
+            known_tx_type = str(
+                extra_form.get("known_transaction_type")
+                or extra_form.get("detected_transaction_type")
+                or ""
+            ).strip() or None
 
             doc_content_input = (
                 extracted_doc_text
@@ -542,6 +602,8 @@ async def chat(
                     filename=file_name,
                     user_instruction=prompt,
                     available_prompts=passed_prompts,
+                    known_loan_type=known_loan_type,
+                    known_transaction_type=known_tx_type,
                 )
 
             raw_rag = extra_form.get("rag_context") or extra_form.get("rag_guidelines")
@@ -555,6 +617,9 @@ async def chat(
                 elif isinstance(raw_rag, dict):
                     rag_context_obj = raw_rag
 
+            # Parse PC checklists passed from frontend PostgreSQL for risk scoring (no DB calls in Python)
+            passed_checklists = _parse_json_list_field(extra_form.get("pc_checklists"))
+
             base_url = ""
 
             result = await agent_instance.audit(
@@ -565,20 +630,22 @@ async def chat(
                 base_url=base_url,
                 selected_prompt_info=selected_prompt_info,
                 rag_context=rag_context_obj,
+                pc_checklists=passed_checklists,
             )
             output_dict = result.model_dump()
 
-            # Format dynamic markdown summary + prompt table + JSON block
+            # Format dynamic markdown summary + risk rating + Word (.docx) download link + JSON block
             cols = output_dict.get("columns") or []
             dyn_rows = output_dict.get("rows") or []
             total = output_dict.get("total_checks", len(dyn_rows))
             passed = output_dict.get("passed", 0)
             exceptions = output_dict.get("exceptions", 0)
             missing = output_dict.get("missing_evidence", 0)
+            overall_risk_label = output_dict.get("overall_risk_label") or "(1) Low"
             available_dls = result.available_downloads or {}
 
             ans_lines = [
-                "### Auditor Agent Report",
+                "### Individual Loan Summary (AUDIT)",
                 f"**Document:** {file_name or 'Uploaded Document'}",
                 f"**Selected Audit Prompt:** {output_dict.get('selected_prompt_key') or 'Standard Audit'}",
                 f"**Loan Type:** {output_dict.get('loan_type') or 'General'} | **Transaction:** {output_dict.get('transaction_type') or 'General'}",
@@ -588,25 +655,24 @@ async def chat(
                 f"- **Passed:** {passed}",
                 f"- **Exceptions / Issues:** {exceptions}",
                 f"- **Missing Evidence:** {missing}",
+                f"- **Overall Risk:** {overall_risk_label}",
                 f"- **Overall Verdict:** {output_dict.get('verdict') or 'REVIEW_REQUIRED'}",
                 "",
             ]
 
-            alt_links = [
-                f"[{alt_fmt.upper()} Report]({alt_url})"
-                for alt_fmt, alt_url in available_dls.items()
-            ]
-            if alt_links:
-                ans_lines.append("**Export Reports (Audit + Extracted Data):** " + " | ".join(alt_links))
+            docx_url = available_dls.get("docx") or result.download_url
+            if docx_url:
+                ans_lines.append(f"**Export Report:** [Word (.docx) Report]({docx_url})")
                 ans_lines.append("")
 
             if cols and dyn_rows:
-                ans_lines.append("#### Audit Results")
-                ans_lines.append("| " + " | ".join(cols) + " |")
-                ans_lines.append("| " + " | ".join([":---"] * len(cols)) + " |")
+                ans_lines.append("#### Quality Control Results")
+                ans_lines.append("| Risk | " + " | ".join(cols) + " |")
+                ans_lines.append("| :--- | " + " | ".join([":---"] * len(cols)) + " |")
                 for r in dyn_rows:
+                    risk_lbl = str(r.get("_risk_label") or "(2) Moderate")
                     vals = [str(r.get(c, "—")).replace("|", "\\|").replace("\n", " ") for c in cols]
-                    ans_lines.append("| " + " | ".join(vals) + " |")
+                    ans_lines.append("| " + risk_lbl + " | " + " | ".join(vals) + " |")
                 ans_lines.append("")
 
             ans_lines.extend([

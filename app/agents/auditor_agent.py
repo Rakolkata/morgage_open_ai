@@ -10,8 +10,94 @@ from app.agents.schemas import AuditFinding, AuditResult, DynamicAuditOutput
 from app.llm import LLMClient
 from app.prompt_library import extract_columns_from_text
 from app.services.export_service import create_audit_exports
+from app.services.risk_service import score_audit_rows
 
 logger = logging.getLogger(__name__)
+
+
+_LOAN_SUMMARY_FIELD_ALIASES: dict[str, list[str]] = {
+    "loan_number": ["loan number", "loan no", "loan #", "loan id"],
+    "agency_case_no": ["agency case no", "agency case", "fha case", "va case", "case number", "case no"],
+    "application_date": ["application date", "app date", "1003 date"],
+    "approval_date": ["approval date", "underwriting approval date"],
+    "borrower_names": ["borrower i & borrower ii", "borrower name", "borrower full name", "borrower(s)", "borrower"],
+    "property_address": ["subject property", "property address", "property"],
+    "sales_price": ["sales price", "purchase price", "sale price"],
+    "loan_amount": ["loan amount (1st mtg)", "base loan amount", "loan amount", "note amount"],
+    "appraised_value": ["appraised value", "appraisal value"],
+    "loan_type": ["loan type", "loan program", "mortgage type"],
+    "ltv_cltv": ["ltv / cltv", "ltv/cltv", "ltv", "cltv"],
+    "interest_rate": ["note interest rate", "interest rate", "rate"],
+    "term_months": ["term/months", "loan term / amortization", "loan term", "term"],
+    "occupancy_status": ["occupancy status", "occupancy type", "occupancy"],
+    "le_issued_date": ["le issued date", "loan estimate date", "le date"],
+    "cd_received_date": ["cd received date", "closing disclosure date", "cd date", "cd issued date"],
+    "close_date": ["close date", "closing date", "settlement date", "disbursement date"],
+    "originator": ["originator", "loan originator", "loan officer", "lo name"],
+    "lender": ["lender name", "lender", "creditor"],
+    "title_escrow": ["title / escrow", "title company", "settlement agent", "escrow company"],
+    "processor": ["processor"],
+    "underwriter": ["underwriter"],
+    "appraiser": ["appraiser"],
+    "credit_score": ["credit score", "fico", "qualifying score", "representative credit score"],
+    "ratios_front_back": ["ratios (front/back)", "dti", "debt-to-income", "ratios"],
+    "auto_underwriting": ["auto underwriting", "aus", "du/lp", "gus"],
+    "occupancy_check": ["occupancy check"],
+    "qm_status": ["qm status", "qualified mortgage", "atr/qm"],
+}
+
+
+def _build_loan_summary_from_sources(
+    llm_summary: Any,
+    extracted_data: Any,
+    loan_type_fallback: str | None = None,
+) -> dict[str, str | None]:
+    summary_dict: dict[str, str | None] = {k: None for k in _LOAN_SUMMARY_FIELD_ALIASES}
+
+    if llm_summary is not None:
+        raw_llm = (
+            llm_summary.model_dump()
+            if hasattr(llm_summary, "model_dump")
+            else (llm_summary if isinstance(llm_summary, dict) else {})
+        )
+        for key in _LOAN_SUMMARY_FIELD_ALIASES:
+            val = raw_llm.get(key)
+            if val is not None and str(val).strip() and str(val).strip().lower() not in {"null", "none", "n/a", "—", "-"}:
+                summary_dict[key] = str(val).strip()
+
+    # Fallback merge from extracted_data fields
+    ext_items: list[dict[str, Any]] = []
+    if isinstance(extracted_data, dict):
+        maybe_fields = extracted_data.get("extracted_fields") or extracted_data.get("fields")
+        if isinstance(maybe_fields, list):
+            ext_items = [x for x in maybe_fields if isinstance(x, dict)]
+        else:
+            for k, v in extracted_data.items():
+                if v is not None and not isinstance(v, (dict, list)):
+                    ext_items.append({"field_path": str(k), "value": str(v)})
+    elif isinstance(extracted_data, list):
+        ext_items = [x for x in extracted_data if isinstance(x, dict)]
+
+    for item in ext_items:
+        f_name = str(item.get("field_path") or "").strip().lower()
+        f_val = item.get("value")
+        if not f_name or f_val is None:
+            continue
+        val_str = str(f_val).strip()
+        if not val_str or val_str.lower() in {"null", "none", "not supplied", "not provided", "not found", "n/a", "—"}:
+            continue
+
+        for target_key, aliases in _LOAN_SUMMARY_FIELD_ALIASES.items():
+            if summary_dict.get(target_key):
+                continue
+            if any(alias in f_name for alias in aliases):
+                summary_dict[target_key] = val_str
+                break
+
+    if not summary_dict.get("loan_type") and loan_type_fallback and loan_type_fallback.lower() != "general":
+        summary_dict["loan_type"] = loan_type_fallback
+
+    return summary_dict
 
 
 def _infer_row_status(cells: list[str], raw_status: str = "") -> str:
@@ -95,6 +181,7 @@ Evaluate only real evidence from the document and extracted fields; never fabric
         base_url: str = "",
         selected_prompt_info: dict[str, Any] | None = None,
         rag_context: dict[str, Any] | None = None,
+        pc_checklists: list[dict[str, Any]] | None = None,
     ) -> AuditResult:
 
         prompt_info = selected_prompt_info or {}
@@ -191,6 +278,7 @@ EXECUTION INSTRUCTIONS:
 5. Populate `rows` so each row corresponds to a check/phase/issue from the SELECTED AUDIT PROMPT, with `cells` containing exactly {len(expected_columns)} strings aligning 1-to-1 with `columns`.
 6. Set each row's `status` to one of: "ISSUE", "PASS", "MISSING", "N/A", "REVIEW_REQUIRED".
 7. Provide a concise `summary` describing what was audited under this prompt and set `verdict` ("PASSED", "EXCEPTIONS_FOUND", or "REVIEW_REQUIRED").
+8. Populate `loan_summary` strictly from real values present in the SOURCE DOCUMENT EVIDENCE and EXTRACTED DATA (use null for any field not present; NEVER fabricate values).
 
 Return ONLY structured JSON matching DynamicAuditOutput.
 """.strip()
@@ -299,7 +387,21 @@ Return ONLY structured JSON matching DynamicAuditOutput.
                 )
             )
 
-        total_checks = len(normalized_rows)
+        # Calculate risk level per finding using PostgreSQL pc_checklists passed via HTTP
+        scored_rows, risk_summary = score_audit_rows(
+            rows=normalized_rows,
+            columns=cols,
+            checklists=pc_checklists,
+        )
+
+        # Attach risk rating metadata to corresponding legacy AuditFinding objects via extra dump? (Keep findings model valid)
+        merged_loan_summary = _build_loan_summary_from_sources(
+            llm_summary=getattr(dynamic_output, "loan_summary", None),
+            extracted_data=extracted_data,
+            loan_type_fallback=loan_type,
+        )
+
+        total_checks = len(scored_rows)
         verdict = dynamic_output.verdict
         if exception_count > 0 or missing_count > 0:
             verdict = "REVIEW_REQUIRED" if missing_count > 0 and exception_count == 0 else "EXCEPTIONS_FOUND"
@@ -314,8 +416,13 @@ Return ONLY structured JSON matching DynamicAuditOutput.
             orchestrator_reasoning=orchestrator_reasoning,
             summary=dynamic_output.summary or f"Audit executed using {selected_key}.",
             verdict=verdict,
+            loan_summary=merged_loan_summary,
+            overall_risk_level=risk_summary["overall_risk_level"],
+            overall_risk_score=risk_summary["overall_risk_score"],
+            overall_risk_label=risk_summary["overall_risk_label"],
+            risk_counts=risk_summary["risk_counts"],
             columns=cols,
-            rows=normalized_rows,
+            rows=scored_rows,
             total_checks=total_checks,
             passed=passed_count,
             exceptions=exception_count,
@@ -339,7 +446,7 @@ Return ONLY structured JSON matching DynamicAuditOutput.
             ],
         )
 
-        # Always generate all 4 export files (Excel, JSON, XML, CSV) with audited data + extracted data
+        # Generate Word (.docx) audit report matching Test Audit.docx format
         try:
             audit_dict = result.model_dump()
             export_info = create_audit_exports(
@@ -355,11 +462,11 @@ Return ONLY structured JSON matching DynamicAuditOutput.
             result.export_filename = export_info.get("primary_filename")
             result.available_downloads = export_info.get("available_downloads", {})
             logger.info(
-                "Generated 4 export formats for dynamic audit (%s): %s",
+                "Generated Word (.docx) audit report for dynamic audit (%s): %s",
                 selected_key,
-                list(result.available_downloads.keys()),
+                result.export_filename,
             )
         except Exception as exc:
-            logger.error("Failed to generate audit report exports: %s", exc)
+            logger.error("Failed to generate Word (.docx) audit report: %s", exc)
 
         return result

@@ -83,15 +83,16 @@ Your responsibility is to extract structured values from the provided document c
 
 You must:
 1. Read EVERY field listed in `EXTRACTION PLAN` (`fields_to_extract`) and extract its exact value from `DOCUMENT CONTENT`.
-2. For each field found in the document:
+2. Do NOT re-detect or re-classify the loan type or document type. The Orchestrator has already identified `document_types`, `schema_name`, `loan_type`, and `transaction_type` inside `EXTRACTION PLAN` — reuse those values directly.
+3. For each field found in the document:
    - field_path: Use the EXACT field name from `fields_to_extract` in the EXTRACTION PLAN.
    - value: The exact value extracted from the document as a string (preserving exact formatting, currency, percentages, dates, and names).
-   - document_type: The document classification (e.g. "CD", "LE", "1003", or "OTHER").
+   - document_type: Reuse the document type from `EXTRACTION PLAN` (`document_types[0]` or `schema_name`).
    - page: The page number where it is located (e.g. 1, 2, or 3).
    - source_text: The exact line or snippet from the document proving the extracted value.
    - confidence: A confidence score between 0.0 and 1.0 (e.g. 0.95).
-3. If any field requested in `fields_to_extract` cannot be found anywhere in `DOCUMENT CONTENT`, add its exact name to `missing_fields` (do NOT fabricate values).
-4. Populate `documents` with the detected document types and page numbers inspected.
+4. If any field requested in `fields_to_extract` cannot be found anywhere in `DOCUMENT CONTENT`, add its exact name to `missing_fields` (do NOT fabricate values).
+5. In `documents`, reuse the `document_types` from `EXTRACTION PLAN` with the page numbers inspected.
 
 Rules:
 - Never invent or copy values not found in `DOCUMENT CONTENT`.
@@ -121,7 +122,38 @@ Return structured output adhering strictly to the ExtractionResult schema.
             f"### EXTRACTION PLAN:\n{extraction_plan}",
             f"### DOCUMENT CONTENT:\n{page_content or ''}"
         ]
-        return await self.run("\n\n".join(parts))
+        result = await self.run("\n\n".join(parts))
+
+        # Ensure extracted fields and documents reuse the Orchestrator's document_types without re-detection
+        plan_obj: dict[str, Any] | None = None
+        if isinstance(extraction_plan, dict):
+            plan_obj = extraction_plan
+        elif isinstance(extraction_plan, str) and extraction_plan.strip().startswith("{"):
+            import json
+            try:
+                parsed = json.loads(extraction_plan.strip())
+                if isinstance(parsed, dict):
+                    plan_obj = parsed
+            except Exception:
+                plan_obj = None
+
+        plan_doc_type = None
+        if plan_obj:
+            dt_list = plan_obj.get("document_types")
+            if isinstance(dt_list, list) and dt_list:
+                plan_doc_type = str(dt_list[0]).strip().upper()
+            elif plan_obj.get("schema_name"):
+                plan_doc_type = str(plan_obj.get("schema_name")).strip().upper()
+        if plan_doc_type in {"LE", "CD", "1003", "OTHER"}:
+            for f in result.extracted_fields:
+                if not f.document_type or f.document_type.strip().upper() in {"", "UNKNOWN"}:
+                    f.document_type = plan_doc_type
+            if not result.documents:
+                pages = sorted({f.page for f in result.extracted_fields if isinstance(f.page, int)})
+                from app.agents.schemas import DocumentInfo
+                result.documents = [DocumentInfo(document_type=plan_doc_type, pages=pages)]  # type: ignore[arg-type]
+
+        return result
 
     async def extract_with_validation(
         self,

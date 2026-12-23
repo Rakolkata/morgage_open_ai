@@ -441,6 +441,26 @@ export default function useChat() {
             typeof auditOutput.summary === "string"
               ? auditOutput.summary
               : undefined,
+          loan_summary:
+            auditOutput.loan_summary && typeof auditOutput.loan_summary === "object"
+              ? (auditOutput.loan_summary as Record<string, string | null>)
+              : undefined,
+          overall_risk_level:
+            typeof auditOutput.overall_risk_level === "string"
+              ? auditOutput.overall_risk_level
+              : undefined,
+          overall_risk_score:
+            typeof auditOutput.overall_risk_score === "number"
+              ? auditOutput.overall_risk_score
+              : undefined,
+          overall_risk_label:
+            typeof auditOutput.overall_risk_label === "string"
+              ? auditOutput.overall_risk_label
+              : undefined,
+          risk_counts:
+            auditOutput.risk_counts && typeof auditOutput.risk_counts === "object"
+              ? (auditOutput.risk_counts as { low?: number; moderate?: number; high?: number })
+              : undefined,
           columns: Array.isArray(auditOutput.columns)
             ? (auditOutput.columns as string[])
             : undefined,
@@ -477,7 +497,7 @@ export default function useChat() {
           file_format:
             response.download_format ||
             (auditOutput.file_format as string) ||
-            "excel",
+            "docx",
           export_filename:
             (auditOutput.export_filename as string) || null,
           available_downloads:
@@ -525,6 +545,18 @@ export default function useChat() {
           const extractorPayload = JSON.stringify(
             {
               document_types: documentTypes,
+              schema_name:
+                typeof planObj?.schema_name === "string"
+                  ? planObj.schema_name
+                  : undefined,
+              loan_type:
+                typeof planObj?.loan_type === "string"
+                  ? planObj.loan_type
+                  : undefined,
+              transaction_type:
+                typeof planObj?.transaction_type === "string"
+                  ? planObj.transaction_type
+                  : undefined,
               fields_to_extract: fieldsToExtract,
               instructions: instructions,
             },
@@ -685,13 +717,43 @@ export default function useChat() {
         content: msg.content,
       }));
 
+      // Reuse already-extracted data (from React state OR PostgreSQL) — never re-extract unnecessarily!
+      let knownExtractedFields = extractedFields;
+      let knownLoanType: string | undefined = undefined;
+      let knownTransactionType: string | undefined = undefined;
+
+      try {
+        const savedRes = await fetch(
+          `/api/documents/${encodeURIComponent(documentId)}/extracted-data`,
+          { method: "GET", cache: "no-store" }
+        );
+        if (savedRes.ok) {
+          const savedJson = await savedRes.json();
+          if (knownExtractedFields.length === 0 && Array.isArray(savedJson?.fields) && savedJson.fields.length > 0) {
+            knownExtractedFields = savedJson.fields;
+          }
+          if (typeof savedJson?.loan_type === "string" && savedJson.loan_type.trim()) {
+            knownLoanType = savedJson.loan_type.trim();
+          } else if (typeof savedJson?.extraction_plan?.loan_type === "string" && savedJson.extraction_plan.loan_type.trim()) {
+            knownLoanType = savedJson.extraction_plan.loan_type.trim();
+          }
+          if (typeof savedJson?.transaction_type === "string" && savedJson.transaction_type.trim()) {
+            knownTransactionType = savedJson.transaction_type.trim();
+          } else if (typeof savedJson?.extraction_plan?.transaction_type === "string" && savedJson.extraction_plan.transaction_type.trim()) {
+            knownTransactionType = savedJson.extraction_plan.transaction_type.trim();
+          }
+        }
+      } catch {
+        // Proceed with in-memory extractedFields
+      }
+
       const extractedPayload =
-        extractedFields.length > 0
+        knownExtractedFields.length > 0
           ? {
-            extracted_fields: extractedFields.map((f) => ({
+            extracted_fields: knownExtractedFields.map((f) => ({
               field_path: f.field_path,
               value: f.value,
-              document_type: f.document_type || "CD",
+              document_type: f.document_type || "OTHER",
               page: f.page || 1,
               source_text: f.source_text || "",
               confidence: f.confidence || 0.95,
@@ -699,31 +761,32 @@ export default function useChat() {
           }
           : undefined;
 
-      // Step 1: Parallel Orchestration
-      // Branch A: Loan Type Classification + cPanel RAG Guideline Retrieval
-      // Branch B: Data Extraction Validation (or Auto-Extraction with Retry if not extracted yet)
+      // Only run Data Extractor if this document genuinely has NO extracted data yet
+      const needsFreshExtraction = knownExtractedFields.length === 0;
+
+      // Step 1: Audit Orchestrator (reuses Orchestrator's extraction-plan loan_type when available)
+      // + RAG Guideline Retrieval; only runs Data Extractor if nothing was extracted yet.
       setMessages((previous) => [
         ...previous,
         {
           role: "assistant",
           agent: "Orchestrator Agent",
-          content:
-            "⏳ Orchestrator Agent — Running parallel Loan Classification + RAG Guideline Retrieval and Data Extraction check...",
+          content: needsFreshExtraction
+            ? "⏳ Orchestrator Agent — Running parallel Loan Classification + RAG Guideline Retrieval and Data Extraction..."
+            : `⏳ Orchestrator Agent — Reusing extracted data (${knownExtractedFields.length} field(s))${knownLoanType ? ` & loan type (${knownLoanType})` : ""} and retrieving RAG guidelines...`,
         },
       ]);
-
-      const usableFieldCount = extractedFields.filter((f) => {
-        const v = String(f.value ?? "").trim().toLowerCase();
-        return v !== "" && v !== "not supplied" && v !== "n/a" && v !== "null";
-      }).length;
-      const needsFreshExtraction = usableFieldCount < 2;
 
       const branchARoutePromise = sendChatMessage(
         requestText,
         documentId,
         history,
         "audit_orchestrator",
-        extractedPayload ? { extracted_data: extractedPayload } : undefined,
+        {
+          ...(extractedPayload ? { extracted_data: extractedPayload } : {}),
+          ...(knownLoanType ? { known_loan_type: knownLoanType } : {}),
+          ...(knownTransactionType ? { known_transaction_type: knownTransactionType } : {}),
+        },
         activeConversationId
       ) as Promise<ChatApiResponse>;
 
@@ -873,6 +936,15 @@ export default function useChat() {
         },
       ]);
 
+      const resolvedLoanType =
+        typeof routeOutput.detected_loan_type === "string"
+          ? routeOutput.detected_loan_type
+          : knownLoanType;
+      const resolvedTxType =
+        typeof routeOutput.detected_transaction_type === "string"
+          ? routeOutput.detected_transaction_type
+          : knownTransactionType;
+
       const auditorResponse = (await sendChatMessage(
         requestText,
         documentId,
@@ -881,8 +953,8 @@ export default function useChat() {
         {
           ...(syncedExtractedPayload ? { extracted_data: syncedExtractedPayload } : {}),
           ...(selectedPromptKey ? { selected_prompt_key: selectedPromptKey } : {}),
-          ...(detectedLoanType ? { detected_loan_type: detectedLoanType } : {}),
-          ...(detectedTxType ? { detected_transaction_type: detectedTxType } : {}),
+          ...(resolvedLoanType ? { detected_loan_type: resolvedLoanType, known_loan_type: resolvedLoanType } : {}),
+          ...(resolvedTxType ? { detected_transaction_type: resolvedTxType, known_transaction_type: resolvedTxType } : {}),
           ...(orchestratorReasoning ? { orchestrator_reasoning: orchestratorReasoning } : {}),
           ...(ragContext ? { rag_context: ragContext } : {}),
         },
@@ -930,6 +1002,26 @@ export default function useChat() {
           typeof auditOutput.summary === "string"
             ? auditOutput.summary
             : undefined,
+        loan_summary:
+          auditOutput.loan_summary && typeof auditOutput.loan_summary === "object"
+            ? (auditOutput.loan_summary as Record<string, string | null>)
+            : undefined,
+        overall_risk_level:
+          typeof auditOutput.overall_risk_level === "string"
+            ? auditOutput.overall_risk_level
+            : undefined,
+        overall_risk_score:
+          typeof auditOutput.overall_risk_score === "number"
+            ? auditOutput.overall_risk_score
+            : undefined,
+        overall_risk_label:
+          typeof auditOutput.overall_risk_label === "string"
+            ? auditOutput.overall_risk_label
+            : undefined,
+        risk_counts:
+          auditOutput.risk_counts && typeof auditOutput.risk_counts === "object"
+            ? (auditOutput.risk_counts as { low?: number; moderate?: number; high?: number })
+            : undefined,
         columns: Array.isArray(auditOutput.columns)
           ? (auditOutput.columns as string[])
           : undefined,
@@ -966,7 +1058,7 @@ export default function useChat() {
         file_format:
           auditorResponse.download_format ||
           (auditOutput.file_format as string) ||
-          "excel",
+          "docx",
         export_filename: (auditOutput.export_filename as string) || null,
         available_downloads:
           auditorResponse.available_downloads ||

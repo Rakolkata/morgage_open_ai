@@ -560,60 +560,33 @@ def create_audit_exports(
     base_url: str = ""
 ) -> dict[str, Any]:
     """
-    Always creates all 4 export formats (excel, json, xml, csv) containing both
-    the prompt-driven audit report and extracted data.
+    Generates the Word (.docx) audit report matching the Test Audit.docx format.
+    Excel (.xlsx) export has been replaced completely.
     """
+    from app.services.docx_report_service import generate_docx_audit_report
+
     clean_base_url = base_url.rstrip("/") if base_url else ""
     url_prefix = f"{clean_base_url}/api/v1/download" if clean_base_url else "/api/v1/download"
     base_name = sanitize_filename(file_name or "loan_doc")
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    primary_format = detect_requested_formats(prompt)
-
     downloads: dict[str, str] = {}
     filenames: dict[str, str] = {}
 
-    excel_filename = f"audit_{base_name}_{timestamp}.xlsx"
-    excel_path = EXPORTS_DIR / excel_filename
+    docx_filename = f"audit_{base_name}_{timestamp}.docx"
+    docx_path = EXPORTS_DIR / docx_filename
     try:
-        generate_excel_export(audit_data, extracted_data, file_name, excel_path)
-        downloads["excel"] = f"{url_prefix}/{excel_filename}"
-        filenames["excel"] = excel_filename
+        generate_docx_audit_report(audit_data, extracted_data, file_name, docx_path)
+        downloads["docx"] = f"{url_prefix}/{docx_filename}"
+        filenames["docx"] = docx_filename
     except Exception as exc:
-        logger.error("Failed to generate Excel export: %s", exc)
+        logger.error("Failed to generate Word (.docx) audit report: %s", exc)
 
-    json_filename = f"audit_{base_name}_{timestamp}.json"
-    json_path = EXPORTS_DIR / json_filename
-    try:
-        generate_json_export(audit_data, extracted_data, file_name, json_path)
-        downloads["json"] = f"{url_prefix}/{json_filename}"
-        filenames["json"] = json_filename
-    except Exception as exc:
-        logger.error("Failed to generate JSON export: %s", exc)
-
-    xml_filename = f"audit_{base_name}_{timestamp}.xml"
-    xml_path = EXPORTS_DIR / xml_filename
-    try:
-        generate_xml_export(audit_data, extracted_data, file_name, xml_path)
-        downloads["xml"] = f"{url_prefix}/{xml_filename}"
-        filenames["xml"] = xml_filename
-    except Exception as exc:
-        logger.error("Failed to generate XML export: %s", exc)
-
-    csv_filename = f"audit_{base_name}_{timestamp}.csv"
-    csv_path = EXPORTS_DIR / csv_filename
-    try:
-        generate_csv_export(audit_data, extracted_data, file_name, csv_path)
-        downloads["csv"] = f"{url_prefix}/{csv_filename}"
-        filenames["csv"] = csv_filename
-    except Exception as exc:
-        logger.error("Failed to generate CSV export: %s", exc)
-
-    primary_url = downloads.get(primary_format) or downloads.get("excel") or ""
-    primary_file = filenames.get(primary_format) or filenames.get("excel") or ""
+    primary_url = downloads.get("docx") or ""
+    primary_file = filenames.get("docx") or ""
 
     return {
-        "primary_format": primary_format,
+        "primary_format": "docx",
         "primary_url": primary_url,
         "primary_filename": primary_file,
         "available_downloads": downloads,

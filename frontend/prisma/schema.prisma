@@ -101,3 +101,20 @@ model rag_guidelines {
   @@index([loan_type], map: "idx_rag_guidelines_loan_type")
   @@index([is_baseline], map: "idx_rag_guidelines_is_baseline")
 }
+
+model pc_checklists {
+  id             String    @id @db.VarChar(64)
+  sheet_name     String    @db.VarChar(120)
+  item_no        Int
+  section        String    @default("") @db.VarChar(255)
+  checklist_item String
+  risk_level     String    @default("Moderate") @db.VarChar(32)
+  risk_score     Int       @default(2)
+  defect_code    String    @default("") @db.VarChar(64)
+  keywords       Json      @default("[]")
+  created_at     DateTime? @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime? @default(now()) @db.Timestamptz(6)
+
+  @@index([sheet_name], map: "idx_pc_checklists_sheet_name")
+  @@index([risk_level], map: "idx_pc_checklists_risk_level")
+}

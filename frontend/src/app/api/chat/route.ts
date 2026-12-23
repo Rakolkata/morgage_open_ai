@@ -92,6 +92,24 @@ async function loadAuditorPromptsFromDb() {
   }));
 }
 
+async function loadPcChecklistsFromDb() {
+  const rows = await prisma.pc_checklists.findMany({
+    orderBy: [{ sheet_name: "asc" }, { item_no: "asc" }],
+  });
+
+  return rows.map((row) => ({
+    id: row.id,
+    sheet_name: row.sheet_name,
+    item_no: row.item_no,
+    section: row.section,
+    checklist_item: row.checklist_item,
+    risk_level: row.risk_level,
+    risk_score: row.risk_score,
+    defect_code: row.defect_code,
+    keywords: Array.isArray(row.keywords) ? row.keywords : [],
+  }));
+}
+
 // --------------------------------------------------
 // FastAPI helper
 // --------------------------------------------------
@@ -447,6 +465,36 @@ export async function POST(request: NextRequest) {
         ? null
         : getExtractionPlan(orchestratorResponse);
 
+      // Persist extraction plan & Orchestrator-detected loan_type/transaction_type immediately
+      if (!isDocumentQa && extractionPlan && typeof extractionPlan === "object") {
+        try {
+          const prevSaved = (document.extracted_data as any) || {};
+          const planLoanType =
+            typeof extractionPlan.loan_type === "string" && extractionPlan.loan_type.trim()
+              ? extractionPlan.loan_type.trim()
+              : prevSaved?.loan_type ?? null;
+          const planTxType =
+            typeof extractionPlan.transaction_type === "string" && extractionPlan.transaction_type.trim()
+              ? extractionPlan.transaction_type.trim()
+              : prevSaved?.transaction_type ?? null;
+
+          await prisma.documents.update({
+            where: { id: String(documentId) },
+            data: {
+              extracted_data: {
+                ...prevSaved,
+                extraction_plan: extractionPlan,
+                loan_type: planLoanType,
+                transaction_type: planTxType,
+                updated_at: new Date().toISOString(),
+              },
+            },
+          });
+        } catch (savePlanErr) {
+          console.warn("Could not persist extraction_plan loan type:", savePlanErr);
+        }
+      }
+
       const orchestratorAnswer =
         orchestratorResponse.answer ??
         JSON.stringify(orchestratorOutput, null, 2);
@@ -518,6 +566,17 @@ export async function POST(request: NextRequest) {
           }
         } catch {
           // userMessage is not JSON, might be a text guideline
+        }
+      }
+
+      // 1b. Reuse saved extraction_plan from PostgreSQL (preserving loan_type/transaction_type)
+      if (
+        (!extractionPlan || !Array.isArray(extractionPlan.fields_to_extract)) &&
+        document.extracted_data
+      ) {
+        const savedPlan = (document.extracted_data as any)?.extraction_plan;
+        if (savedPlan && Array.isArray(savedPlan.fields_to_extract)) {
+          extractionPlan = savedPlan;
         }
       }
 
@@ -601,6 +660,20 @@ export async function POST(request: NextRequest) {
 
       const matchedIndices = new Set<number>();
 
+      const savedPlanPrev = (document.extracted_data as any) || {};
+      const planLoanType =
+        typeof extractionPlan?.loan_type === "string" && extractionPlan.loan_type.trim()
+          ? extractionPlan.loan_type.trim()
+          : savedPlanPrev?.loan_type ?? null;
+      const planTxType =
+        typeof extractionPlan?.transaction_type === "string" && extractionPlan.transaction_type.trim()
+          ? extractionPlan.transaction_type.trim()
+          : savedPlanPrev?.transaction_type ?? null;
+      const defaultDocType =
+        (Array.isArray(extractionPlan?.document_types) && extractionPlan.document_types[0]) ||
+        extractionPlan?.schema_name ||
+        null;
+
       const normalizedFields = fieldsToExtract.map(
         (fieldName: string, index: number) => {
           const targetLower = fieldName.trim().toLowerCase();
@@ -636,7 +709,7 @@ export async function POST(request: NextRequest) {
             value,
             status: fieldStatus,
             document_type:
-              extracted?.document_type ?? null,
+              defaultDocType ?? extracted?.document_type ?? null,
             page: extracted?.page ?? null,
             source_text:
               extracted?.source_text ?? null,
@@ -691,6 +764,8 @@ export async function POST(request: NextRequest) {
 
       const savedExtractionData = {
         extraction_plan: extractionPlan,
+        loan_type: planLoanType,
+        transaction_type: planTxType,
         extraction_result: normalizedExtractionResult,
         extraction_validation: (extractorResponse?.agent_output as any)?.extraction_validation ?? null,
         fields: normalizedFields,
@@ -787,6 +862,22 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      const savedExtForRoute = (document.extracted_data as any) || {};
+      const knownLoanType =
+        (typeof body.known_loan_type === "string" && body.known_loan_type.trim()) ||
+        (typeof body.detected_loan_type === "string" && body.detected_loan_type.trim()) ||
+        (typeof savedExtForRoute?.loan_type === "string" && savedExtForRoute.loan_type.trim()) ||
+        (typeof savedExtForRoute?.extraction_plan?.loan_type === "string" &&
+          savedExtForRoute.extraction_plan.loan_type.trim()) ||
+        undefined;
+      const knownTransactionType =
+        (typeof body.known_transaction_type === "string" && body.known_transaction_type.trim()) ||
+        (typeof body.detected_transaction_type === "string" && body.detected_transaction_type.trim()) ||
+        (typeof savedExtForRoute?.transaction_type === "string" && savedExtForRoute.transaction_type.trim()) ||
+        (typeof savedExtForRoute?.extraction_plan?.transaction_type === "string" &&
+          savedExtForRoute.extraction_plan.transaction_type.trim()) ||
+        undefined;
+
       const dbPrompts = await loadAuditorPromptsFromDb();
 
       const routeResponse = await callFastAPI(
@@ -798,6 +889,8 @@ export async function POST(request: NextRequest) {
         dataToInspect,
         {
           auditor_prompts: JSON.stringify(dbPrompts),
+          known_loan_type: knownLoanType,
+          known_transaction_type: knownTransactionType,
         }
       );
 
@@ -948,6 +1041,33 @@ export async function POST(request: NextRequest) {
         });
       }
 
+      // Load PC Checklists from PostgreSQL to forward to Python backend (zero DB access on backend)
+      let pcChecklistsJson: string | undefined = undefined;
+      try {
+        const pcChecklists = await loadPcChecklistsFromDb();
+        if (pcChecklists.length > 0) {
+          pcChecklistsJson = JSON.stringify(pcChecklists);
+        }
+      } catch (checklistErr) {
+        console.warn("Could not load pc_checklists from database:", checklistErr);
+      }
+
+      const savedExtForAudit = (document.extracted_data as any) || {};
+      const savedLoanTypeForAudit =
+        (typeof body.detected_loan_type === "string" && body.detected_loan_type.trim()) ||
+        (typeof body.known_loan_type === "string" && body.known_loan_type.trim()) ||
+        (typeof savedExtForAudit?.loan_type === "string" && savedExtForAudit.loan_type.trim()) ||
+        (typeof savedExtForAudit?.extraction_plan?.loan_type === "string" &&
+          savedExtForAudit.extraction_plan.loan_type.trim()) ||
+        matchedDbPrompt?.loan_type;
+      const savedTxTypeForAudit =
+        (typeof body.detected_transaction_type === "string" && body.detected_transaction_type.trim()) ||
+        (typeof body.known_transaction_type === "string" && body.known_transaction_type.trim()) ||
+        (typeof savedExtForAudit?.transaction_type === "string" && savedExtForAudit.transaction_type.trim()) ||
+        (typeof savedExtForAudit?.extraction_plan?.transaction_type === "string" &&
+          savedExtForAudit.extraction_plan.transaction_type.trim()) ||
+        matchedDbPrompt?.transaction_type;
+
       const auditorResponse = await callFastAPI(
         "auditor",
         userMessage,
@@ -963,14 +1083,10 @@ export async function POST(request: NextRequest) {
             matchedDbPrompt && Array.isArray(matchedDbPrompt.columns)
               ? JSON.stringify(matchedDbPrompt.columns)
               : undefined,
-          detected_loan_type:
-            typeof body.detected_loan_type === "string"
-              ? body.detected_loan_type
-              : matchedDbPrompt?.loan_type,
-          detected_transaction_type:
-            typeof body.detected_transaction_type === "string"
-              ? body.detected_transaction_type
-              : matchedDbPrompt?.transaction_type,
+          detected_loan_type: savedLoanTypeForAudit,
+          known_loan_type: savedLoanTypeForAudit,
+          detected_transaction_type: savedTxTypeForAudit,
+          known_transaction_type: savedTxTypeForAudit,
           orchestrator_reasoning:
             typeof body.orchestrator_reasoning === "string"
               ? body.orchestrator_reasoning
@@ -979,6 +1095,7 @@ export async function POST(request: NextRequest) {
           audit_prompt_text: auditPromptText,
           auditor_prompts: allDbPromptsJson,
           rag_context: ragContext ? JSON.stringify(ragContext) : undefined,
+          pc_checklists: pcChecklistsJson,
         }
       );
 
@@ -1002,7 +1119,7 @@ export async function POST(request: NextRequest) {
         cleanAvailableDownloads[fmt] = toFrontendDownloadUrl(u);
       }
 
-      // Eagerly persist primary Excel export on cPanel in case volatile Lambda restarts
+      // Eagerly persist primary Word (.docx) export on cPanel in case volatile Lambda restarts
       await cacheExportFileFromFastApi(cleanPrimaryUrl);
 
       // Persist audit findings and frontend download URLs to document.extracted_data in PostgreSQL
@@ -1016,7 +1133,7 @@ export async function POST(request: NextRequest) {
             auditorResponse.download_format ??
             auditorResponse.file_format ??
             auditorOutput?.file_format ??
-            null,
+            "docx",
           available_downloads: cleanAvailableDownloads,
           updated_at: new Date().toISOString(),
         };
@@ -1058,7 +1175,7 @@ export async function POST(request: NextRequest) {
           auditorResponse.download_format ??
           auditorResponse.file_format ??
           auditorOutput?.file_format ??
-          null,
+          "docx",
         available_downloads: cleanAvailableDownloads,
         document_id: documentId,
         conversation_id: conversationId,

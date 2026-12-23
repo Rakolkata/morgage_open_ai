@@ -123,6 +123,68 @@ async function seedRagGuidelines(prisma) {
   );
 }
 
+async function seedPcChecklists(prisma) {
+  const found = await readJsonFromCandidates([
+    path.resolve(process.cwd(), "prisma", "pc_checklists.seed.json"),
+  ]);
+
+  if (!found) {
+    console.warn("pc_checklists.seed.json not found; skipping PC checklists seed.");
+    return;
+  }
+
+  const records = found.items
+    .filter(
+      (item) =>
+        item &&
+        typeof item.id === "string" &&
+        typeof item.sheet_name === "string" &&
+        typeof item.checklist_item === "string"
+    )
+    .map((item, idx) => {
+      const rawLevel = String(item.risk_level || "Moderate").trim();
+      const normLevel =
+        rawLevel.toLowerCase() === "high"
+          ? "High"
+          : rawLevel.toLowerCase() === "low"
+            ? "Low"
+            : "Moderate";
+      const normScore =
+        typeof item.risk_score === "number" && [1, 2, 3].includes(item.risk_score)
+          ? item.risk_score
+          : normLevel === "High"
+            ? 3
+            : normLevel === "Low"
+              ? 1
+              : 2;
+
+      return {
+        id: item.id.trim(),
+        sheet_name: item.sheet_name.trim(),
+        item_no:
+          typeof item.item_no === "number" && Number.isFinite(item.item_no)
+            ? item.item_no
+            : idx + 1,
+        section: String(item.section || "").trim(),
+        checklist_item: item.checklist_item.trim(),
+        risk_level: normLevel,
+        risk_score: normScore,
+        defect_code: String(item.defect_code || "").trim(),
+        keywords: Array.isArray(item.keywords) ? item.keywords : [],
+      };
+    });
+
+  const result = await prisma.pc_checklists.createMany({
+    data: records,
+    skipDuplicates: true,
+  });
+
+  const total = await prisma.pc_checklists.count();
+  console.log(
+    `Seeded pc_checklists from ${path.basename(found.sourcePath)}: inserted ${result.count} new row(s), ${total} total row(s) in database.`
+  );
+}
+
 function chunkIdToUuid(chunkId) {
   const hex = createHash("sha256").update(chunkId).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
@@ -245,6 +307,7 @@ async function main() {
   try {
     await seedAuditorPrompts(prisma);
     await seedRagGuidelines(prisma);
+    await seedPcChecklists(prisma);
     await syncQdrantIfConfigured(prisma);
   } finally {
     await prisma.$disconnect();

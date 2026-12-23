@@ -13,12 +13,15 @@ import {
   Upload,
   Clock3,
   RefreshCw,
-  FileSpreadsheet,
   History,
 } from "lucide-react";
 
 import WorkspaceSidebar from "../sidebar/WorkspaceSidebar";
 import ChatWindow from "../chat/ChatWindow";
+import AuditDocxPreview, {
+  formatRiskLabel,
+  getRiskBadgeClasses,
+} from "../chat/AuditDocxPreview";
 import { useChatContext } from "../../context/ChatContext";
 
 interface ExportHistoryItem {
@@ -66,12 +69,12 @@ export default function MainLayout() {
       const res = await fetch(url, { cache: "no-store" });
       const data = await res.json();
       if (data.success && Array.isArray(data.exports)) {
-        const excelOnly = data.exports.filter(
+        const docxOnly = data.exports.filter(
           (item: ExportHistoryItem) =>
-            item.file_format?.toLowerCase() === "excel" ||
-            item.file_name?.toLowerCase().endsWith(".xlsx")
+            item.file_format?.toLowerCase() === "docx" ||
+            item.file_name?.toLowerCase().endsWith(".docx")
         );
-        setExportHistory(excelOnly);
+        setExportHistory(docxOnly);
       }
     } catch (err) {
       console.error("Failed to load export history:", err);
@@ -332,6 +335,25 @@ export default function MainLayout() {
                     {/* Summary Metric Cards */}
                     <div className="audit-metrics-grid">
                       <div className="audit-metric-card">
+                        <span className="metric-label">Overall Risk</span>
+                        <strong className="metric-val">
+                          <span
+                            className={`inline-flex items-center rounded border px-2 py-0.5 text-sm font-bold ${getRiskBadgeClasses(
+                              auditResult.overall_risk_level,
+                              auditResult.overall_risk_score
+                            )}`}
+                          >
+                            {formatRiskLabel(
+                              auditResult.overall_risk_label,
+                              auditResult.overall_risk_level,
+                              auditResult.overall_risk_score
+                            )}
+                          </span>
+                        </strong>
+                        <span className="metric-sub">Calculated from PC Checklist</span>
+                      </div>
+
+                      <div className="audit-metric-card">
                         <span className="metric-label">Total Checks</span>
                         <strong className="metric-val">{auditResult.total_checks ?? auditResult.rows?.length ?? auditResult.findings?.length ?? 0}</strong>
                         <span className="metric-sub">Parameters verified</span>
@@ -356,66 +378,52 @@ export default function MainLayout() {
                       </div>
                     </div>
 
-                    {/* Excel Export Download Option */}
+                    {/* Word (.docx) Export Download Option */}
                     {(() => {
-                      const excelUrl =
-                        auditResult.available_downloads?.excel ||
-                        (auditResult.file_format === "excel"
+                      const docxUrl =
+                        auditResult.available_downloads?.docx ||
+                        (auditResult.file_format === "docx"
                           ? auditResult.download_url
                           : null) ||
-                        (auditResult.download_url?.toLowerCase().endsWith(".xlsx")
+                        (auditResult.download_url?.toLowerCase().endsWith(".docx")
                           ? auditResult.download_url
                           : null);
 
-                      if (!excelUrl) return null;
+                      if (!docxUrl) return null;
 
                       return (
                         <div className="audit-download-banner">
                           <div>
-                            <strong>Export Audit Report &amp; Extracted Data</strong>
+                            <strong>Export Audit Report (Word Document)</strong>
                           </div>
                           <div className="audit-report-download-buttons-wrapper">
                             <a
-                              href={excelUrl}
+                              href={docxUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="btn-download-primary"
                             >
                               <Download size={14} />
-                              <span>Download audit report and extraction</span>
+                              <span>Download Word Report (.docx)</span>
                             </a>
                           </div>
                         </div>
                       );
                     })()}
 
-                    {/* Detailed Dynamic Findings Table */}
-                    {Array.isArray(auditResult.columns) &&
-                      auditResult.columns.length > 0 &&
-                      Array.isArray(auditResult.rows) &&
-                      auditResult.rows.length > 0 ? (
-                      <div className="audit-table-scroll-container mt-4">
-                        <div className="chat-table-wrapper">
-                          <table className="chat-table">
-                            <thead>
-                              <tr>
-                                {auditResult.columns.map((col, cIdx) => (
-                                  <th key={cIdx}>{col}</th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {auditResult.rows.map((r, rIdx) => (
-                                <tr key={rIdx}>
-                                  {auditResult.columns!.map((col, cIdx) => (
-                                    <td key={cIdx}>{String(r?.[col] ?? "—")}</td>
-                                  ))}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
+                    {/* Individual Loan Summary (AUDIT) & Quality Control Results */}
+                    {auditResult.loan_summary ||
+                    (Array.isArray(auditResult.rows) &&
+                      auditResult.rows.length > 0) ? (
+                      <AuditDocxPreview
+                        loanSummary={auditResult.loan_summary}
+                        columns={auditResult.columns}
+                        rows={auditResult.rows}
+                        overallRiskLabel={auditResult.overall_risk_label}
+                        overallRiskLevel={auditResult.overall_risk_level}
+                        overallRiskScore={auditResult.overall_risk_score}
+                        summaryText={auditResult.summary}
+                      />
                     ) : Array.isArray(auditResult.findings) && auditResult.findings.length > 0 ? (
                       <div className="audit-table-scroll-container mt-4">
                         <div className="placeholder-table">
@@ -481,30 +489,35 @@ export default function MainLayout() {
                     </button>
                   </div>
 
-                  {/* Excel Card */}
+                  {/* Word (.docx) Card */}
                   <div className="export-card">
                     <div className="export-card-header">
-                      <div className="export-card-icon excel">
-                        <FileSpreadsheet size={24} />
+                      <div className="export-card-icon" style={{ backgroundColor: "#1F4E78", color: "#fff" }}>
+                        <FileText size={24} />
                       </div>
                       <div>
-                        <h3>Excel</h3>
-                        <span>.XLSX Format</span>
+                        <h3>Word Document</h3>
+                        <span>.DOCX Format</span>
                       </div>
                     </div>
                     <p className="export-card-desc">
-                      Full multi-tab audit workbook including verification summary, discrepancy analysis, and field evidence.
+                      Formatted post-closing audit report featuring the Individual Loan Summary table, checklist-scored risk levels, and Quality Control Results.
                     </p>
                     <div className="export-card-footer">
-                      {auditResult?.available_downloads?.excel || (auditResult?.file_format === "excel" ? auditResult?.download_url : null) ? (
+                      {auditResult?.available_downloads?.docx ||
+                      (auditResult?.file_format === "docx" ? auditResult?.download_url : null) ||
+                      (auditResult?.download_url?.toLowerCase().endsWith(".docx") ? auditResult?.download_url : null) ? (
                         <a
-                          href={auditResult?.available_downloads?.excel || auditResult?.download_url!}
+                          href={
+                            auditResult?.available_downloads?.docx ||
+                            auditResult?.download_url!
+                          }
                           target="_blank"
                           rel="noopener noreferrer"
                           className="btn-card-download"
                         >
                           <Download size={14} />
-                          <span>Download Excel (.xlsx)</span>
+                          <span>Download Word Report (.docx)</span>
                         </a>
                       ) : (
                         <span className="export-status-badge">Available via Auditor</span>
