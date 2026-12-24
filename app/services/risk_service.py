@@ -306,3 +306,194 @@ def score_audit_rows(
         "overall_risk_label": overall_label,
         "risk_counts": risk_counts,
     }
+
+
+def select_relevant_checklists(
+    *,
+    loan_type: str | None = None,
+    transaction_type: str | None = None,
+    prompt_key: str | None = None,
+    prompt_text: str | None = None,
+    extracted_data: Any = None,
+    document_content: str | None = None,
+    checklists: list[dict[str, Any]] | None = None,
+    limit: int = 25,
+) -> list[dict[str, Any]]:
+    """
+    Deterministically select the most relevant PC Checklist items (PC Checklist, TRID, ATR & QM)
+    for human-in-the-loop review before the Auditor executes.
+    """
+    if not checklists:
+        return []
+
+    context_parts: list[str] = [
+        str(loan_type or ""),
+        str(transaction_type or ""),
+        str(prompt_key or ""),
+        str(prompt_text or "")[:1800],
+    ]
+
+    if isinstance(extracted_data, dict):
+        ext_fields = extracted_data.get("extracted_fields") or extracted_data.get("fields")
+        if isinstance(ext_fields, list):
+            for f in ext_fields[:40]:
+                if isinstance(f, dict):
+                    context_parts.append(f"{f.get('field_path', '')} {f.get('value', '')}")
+    elif isinstance(extracted_data, list):
+        for f in extracted_data[:40]:
+            if isinstance(f, dict):
+                context_parts.append(f"{f.get('field_path', '')} {f.get('value', '')}")
+
+    if document_content:
+        context_parts.append(str(document_content)[:2500])
+
+    combined_text = " ".join(context_parts)
+    lower_ctx = combined_text.lower()
+    ctx_tokens = _tokenize(combined_text)
+
+    # High-signal domain phrase boosts aligned with US mortgage loan types & prompts
+    domain_phrases = [
+        ("fha", "fha", 4.5),
+        ("fha", "hud", 3.5),
+        ("fha", "92900", 4.0),
+        ("fha", "caivrs", 3.5),
+        ("fha", "ufmip", 3.5),
+        ("va", "va ", 4.0),
+        ("va", "veteran", 3.5),
+        ("va", "irrrl", 4.5),
+        ("va", "coe", 3.5),
+        ("usda", "usda", 4.5),
+        ("usda", "rural", 3.5),
+        ("usda", "3555", 4.0),
+        ("dscr", "dscr", 4.5),
+        ("dscr", "investment", 3.0),
+        ("heloc", "heloc", 4.5),
+        ("heloc", "open-end", 4.0),
+        ("second lien", "second", 3.5),
+        ("subordinate", "subordinate", 3.5),
+        ("conventional", "fannie", 3.0),
+        ("conventional", "freddie", 3.0),
+        ("conventional", "aus", 2.5),
+        ("trid", "trid", 3.5),
+        ("loan estimate", "loan estimate", 3.0),
+        ("closing disclosure", "closing disclosure", 3.0),
+        ("tolerance", "tolerance", 3.0),
+        ("atr", "atr", 3.5),
+        ("qm", "qualified mortgage", 3.5),
+        ("points and fees", "points and fees", 3.5),
+        ("credit inquiry", "credit inquir", 4.0),
+        ("lox", "lox", 3.0),
+        ("earnest money", "earnest money", 4.0),
+        ("emd", "earnest money", 3.5),
+        ("appraisal", "appraisal", 2.5),
+        ("title", "title", 2.5),
+        ("escrow", "escrow", 2.5),
+        ("flood", "flood", 3.0),
+        ("4506", "4506", 3.0),
+        ("vvoe", "vvoe", 3.0),
+        ("occupancy", "occupancy", 2.5),
+        ("rescission", "rescission", 3.5),
+        ("refinance", "refinance", 2.5),
+        ("cash-out", "cash-out", 3.0),
+        ("streamline", "streamline", 3.5),
+        ("note", "note", 1.5),
+        ("dti", "dti", 2.5),
+    ]
+
+    wants_trid = any(k in lower_ctx for k in ["trid", "loan estimate", "closing disclosure", "tolerance", "cd", "le", "apr", "earnest money", "emd"])
+    wants_atr_qm = any(k in lower_ctx for k in ["atr", "qm", "ability-to-repay", "qualified mortgage", "points and fees", "hoepa", "apor", "conventional", "fha", "va", "usda"])
+
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for item in checklists:
+        if not isinstance(item, dict):
+            continue
+        sheet = str(item.get("sheet_name") or "").strip()
+        section = str(item.get("section") or "").strip()
+        text = str(item.get("checklist_item") or "").strip()
+        item_lower = f"{sheet} {section} {text}".lower()
+
+        kw_raw = item.get("keywords")
+        kw_tokens: set[str] = set()
+        if isinstance(kw_raw, list):
+            for kw in kw_raw:
+                kw_tokens.update(_tokenize(str(kw)))
+        item_tokens = kw_tokens or _tokenize(item_lower)
+
+        overlap = ctx_tokens.intersection(item_tokens)
+        score = len(overlap) * 1.1
+
+        sec_overlap = ctx_tokens.intersection(_tokenize(section))
+        score += len(sec_overlap) * 0.9
+
+        for ctx_p, item_p, w in domain_phrases:
+            if ctx_p in lower_ctx and item_p in item_lower:
+                score += w
+
+        sheet_lower = sheet.lower()
+        if wants_trid and "trid" in sheet_lower:
+            score += 1.5
+        elif wants_atr_qm and "atr" in sheet_lower:
+            score += 1.5
+        elif "pc" in sheet_lower:
+            score += 0.6
+
+        # Slightly prioritize High/Moderate items so critical checks surface first
+        level, r_score, label = normalize_risk(item.get("risk_level"), item.get("risk_score"))
+        if r_score == 3:
+            score += 0.6
+        elif r_score == 2:
+            score += 0.3
+
+        scored.append(
+            (
+                score,
+                {
+                    "id": item.get("id"),
+                    "sheet_name": sheet,
+                    "item_no": item.get("item_no"),
+                    "section": section,
+                    "checklist_item": text,
+                    "risk_level": level,
+                    "risk_score": r_score,
+                    "risk_label": label,
+                    "defect_code": str(item.get("defect_code") or "").strip(),
+                    "keywords": item.get("keywords") if isinstance(item.get("keywords"), list) else [],
+                    "match_score": round(score, 2),
+                },
+            )
+        )
+
+    scored.sort(key=lambda pair: (-pair[0], int(pair[1].get("item_no") or 0)))
+
+    # Ensure balanced representation across sheets when items exist in each sheet
+    selected: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    sheet_caps = {"PC Checklist": max(8, limit // 2), "TRID": max(5, limit // 4), "ATR & QM": max(4, limit // 5)}
+    sheet_counts: dict[str, int] = {}
+
+    for _, entry in scored:
+        cid = str(entry.get("id") or "")
+        sh = str(entry.get("sheet_name") or "")
+        if not cid or cid in seen_ids:
+            continue
+        cap = sheet_caps.get(sh, limit)
+        if sheet_counts.get(sh, 0) >= cap:
+            continue
+        selected.append(entry)
+        seen_ids.add(cid)
+        sheet_counts[sh] = sheet_counts.get(sh, 0) + 1
+        if len(selected) >= limit:
+            break
+
+    # Backfill if caps left remaining slots
+    if len(selected) < limit:
+        for _, entry in scored:
+            cid = str(entry.get("id") or "")
+            if not cid or cid in seen_ids:
+                continue
+            selected.append(entry)
+            seen_ids.add(cid)
+            if len(selected) >= limit:
+                break
+
+    return selected

@@ -18,8 +18,9 @@ export default function ChatWindow() {
     currentDocument,
     selectedAgent,
     setInputPrompt,
+    auditorPrompts,
   } = useChatContext();
-  const { runAuditWorkflow } = useChat();
+  const { runAuditWorkflow, confirmAndRunAudit, cancelAuditConfirmation } = useChat();
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -114,6 +115,14 @@ export default function ChatWindow() {
                     `Loan Type: ${loanType}. Audit this document strictly using ${loanType} guidelines.`
                   )
                 }
+                auditorPrompts={auditorPrompts}
+                onConfirmAudit={(pendingData, confirmed) =>
+                  void confirmAndRunAudit(index, pendingData, {
+                    ...confirmed,
+                    selected_checklists: confirmed.selected_checklists as unknown as Array<Record<string, unknown>>,
+                  })
+                }
+                onCancelAudit={() => cancelAuditConfirmation(index)}
                 isAuditing={loading}
               />
             ))}

@@ -26,6 +26,7 @@ from app.prompt_library import (
 )
 from app.schemas import ChatResponse
 from app.services.export_service import EXPORTS_DIR
+from app.services.risk_service import select_relevant_checklists
 
 logging.basicConfig(
     level=logging.INFO,
@@ -453,6 +454,19 @@ async def chat(
                 known_transaction_type=known_tx_type,
             )
 
+            # Select relevant PC Checklists for human-in-the-loop confirmation before audit
+            passed_checklists = _parse_json_list_field(extra_form.get("pc_checklists"))
+            selected_checklists = select_relevant_checklists(
+                loan_type=selection_info.get("detected_loan_type") or selection_info.get("loan_type"),
+                transaction_type=selection_info.get("detected_transaction_type") or selection_info.get("transaction_type"),
+                prompt_key=selection_info.get("prompt_key"),
+                prompt_text=selection_info.get("prompt_text"),
+                extracted_data=extracted_data_obj,
+                document_content=doc_content_input,
+                checklists=passed_checklists,
+                limit=20,
+            )
+
             output_dict = {
                 "selected_prompt_key": selection_info.get("prompt_key"),
                 "prompt_label": selection_info.get("prompt_label"),
@@ -466,6 +480,7 @@ async def chat(
                 "clarification_message": selection_info.get("clarification_message", ""),
                 "columns": selection_info.get("columns", []),
                 "prompt_text": selection_info.get("prompt_text", ""),
+                "selected_checklists": selected_checklists,
             }
 
             return ChatResponse(
@@ -617,8 +632,13 @@ async def chat(
                 elif isinstance(raw_rag, dict):
                     rag_context_obj = raw_rag
 
-            # Parse PC checklists passed from frontend PostgreSQL for risk scoring (no DB calls in Python)
-            passed_checklists = _parse_json_list_field(extra_form.get("pc_checklists"))
+            # Parse confirmed PC checklists passed from frontend PostgreSQL for risk scoring (no DB calls in Python)
+            raw_selected_checklists = _parse_json_list_field(extra_form.get("selected_checklists"))
+            passed_checklists = (
+                raw_selected_checklists
+                if raw_selected_checklists is not None
+                else _parse_json_list_field(extra_form.get("pc_checklists"))
+            )
 
             base_url = ""
 

@@ -338,7 +338,7 @@ export default function MainLayout() {
                         <span className="metric-label">Overall Risk</span>
                         <strong className="metric-val">
                           <span
-                            className={`inline-flex items-center rounded border px-2 py-0.5 text-sm font-bold ${getRiskBadgeClasses(
+                            className={`risk-badge ${getRiskBadgeClasses(
                               auditResult.overall_risk_level,
                               auditResult.overall_risk_score
                             )}`}

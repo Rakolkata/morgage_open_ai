@@ -905,11 +905,11 @@ export default function useChat() {
       const detectedLoanType =
         typeof routeOutput.detected_loan_type === "string"
           ? routeOutput.detected_loan_type
-          : undefined;
+          : knownLoanType;
       const detectedTxType =
         typeof routeOutput.detected_transaction_type === "string"
           ? routeOutput.detected_transaction_type
-          : undefined;
+          : knownTransactionType;
       const orchestratorReasoning =
         typeof routeOutput.reasoning === "string"
           ? routeOutput.reasoning
@@ -918,32 +918,199 @@ export default function useChat() {
         routeOutput.rag_context && typeof routeOutput.rag_context === "object"
           ? (routeOutput.rag_context as Record<string, unknown>)
           : undefined;
+      const selectedChecklists = Array.isArray(routeOutput.selected_checklists)
+        ? routeOutput.selected_checklists
+        : [];
+      const extractedFieldCount = Array.isArray(
+        (syncedExtractedPayload as any)?.extracted_fields
+      )
+        ? (syncedExtractedPayload as any).extracted_fields.length
+        : knownExtractedFields.length;
 
-      const ragNote =
-        ragContext?.rag_status === "LOW_CONFIDENCE_FALLBACK"
-          ? "Low RAG confidence -> US Baseline Rules fallback + Compliance escalation"
-          : `Grounded US Guidelines ready (${Array.isArray(ragContext?.guidelines) ? ragContext.guidelines.length : 0} rule chunks)`;
+      // Human-in-the-Loop Gate: pause here and let user review/confirm
+      // Loan Type, Auditing Prompt, RAG Guidelines, and Selected Checklists before auditing.
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: "assistant",
+          agent: "Orchestrator Agent",
+          content: JSON.stringify(
+            {
+              agent_name: "Orchestrator Agent",
+              mode: "audit_confirmation",
+              confirmation_status: "pending",
+              request_text: requestText,
+              document_id: documentId,
+              conversation_id: convId,
+              extracted_data: syncedExtractedPayload,
+              extracted_field_count: extractedFieldCount,
+              extraction_warning_note: extractionWarningNote,
+              selected_prompt_key: selectedPromptKey,
+              prompt_label:
+                typeof routeOutput.prompt_label === "string"
+                  ? routeOutput.prompt_label
+                  : "",
+              prompt_text:
+                typeof routeOutput.prompt_text === "string"
+                  ? routeOutput.prompt_text
+                  : "",
+              columns: Array.isArray(routeOutput.columns)
+                ? routeOutput.columns
+                : [],
+              detected_loan_type: detectedLoanType || "Conventional",
+              detected_transaction_type: detectedTxType || "General",
+              reused_extraction_plan_loan_type: Boolean(
+                routeOutput.reused_extraction_plan_loan_type
+              ),
+              reasoning: orchestratorReasoning || "",
+              rag_context: ragContext,
+              selected_checklists: selectedChecklists,
+              file_name: currentDocument?.filename || routeResponse.file_name,
+              status: "awaiting_confirmation",
+            },
+            null,
+            2
+          ),
+        },
+      ]);
+    } catch (error: unknown) {
+      console.error("AUDIT WORKFLOW ERROR:", error);
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: "assistant",
+          agent: "Workflow Error",
+          content: getErrorMessage(error),
+        },
+      ]);
+    } finally {
+      setLoading(false);
+      void refreshConversations();
+    }
+  };
 
-      // Synchronization Gate + Step 2: Auditor Agent runs using BOTH Extracted Data & Grounded RAG Guidelines
+  const updateConfirmationStatus = (
+    messageIndex: number,
+    nextStatus: "confirmed" | "cancelled"
+  ) => {
+    setMessages((previous) => {
+      const updated = [...previous];
+      const target = updated[messageIndex];
+      if (!target || typeof target.content !== "string") return previous;
+      try {
+        const parsed = JSON.parse(target.content);
+        if (parsed && parsed.mode === "audit_confirmation") {
+          updated[messageIndex] = {
+            ...target,
+            content: JSON.stringify(
+              { ...parsed, confirmation_status: nextStatus },
+              null,
+              2
+            ),
+          };
+        }
+      } catch {
+        // leave unchanged if non-JSON
+      }
+      return updated;
+    });
+  };
+
+  const cancelAuditConfirmation = (messageIndex: number): void => {
+    if (loading) return;
+    updateConfirmationStatus(messageIndex, "cancelled");
+  };
+
+  const confirmAndRunAudit = async (
+    messageIndex: number,
+    pendingData: Record<string, unknown>,
+    confirmed: {
+      loan_type: string;
+      transaction_type: string;
+      selected_prompt_key: string;
+      prompt_label?: string;
+      prompt_text: string;
+      selected_checklists: Array<Record<string, unknown>>;
+      is_custom_prompt: boolean;
+    }
+  ): Promise<void> => {
+    if (loading) return;
+
+    const documentId = String(
+      pendingData.document_id ||
+        currentDocument?.document_id ||
+        currentDocument?.id ||
+        ""
+    );
+    if (!documentId) return;
+
+    const convId =
+      typeof pendingData.conversation_id === "string"
+        ? pendingData.conversation_id
+        : activeConversationId;
+    const requestText =
+      typeof pendingData.request_text === "string" && pendingData.request_text.trim()
+        ? pendingData.request_text.trim()
+        : "Audit this document using the confirmed loan type, auditing prompt, and checklists.";
+
+    updateConfirmationStatus(messageIndex, "confirmed");
+    setLoading(true);
+
+    const replacePendingAuditor = (finalMsg: ChatMessage) => {
+      setMessages((previous) => {
+        const updated = [...previous];
+        for (let i = updated.length - 1; i >= 0; i--) {
+          if (
+            updated[i].role === "assistant" &&
+            updated[i].agent === "Auditor Agent" &&
+            typeof updated[i].content === "string" &&
+            updated[i].content.startsWith("⏳")
+          ) {
+            updated[i] = finalMsg;
+            return updated;
+          }
+        }
+        return [...updated, finalMsg];
+      });
+    };
+
+    try {
+      const history = messages.slice(-12).map((msg) => ({
+        role: msg.role === "user" ? "user" : "assistant",
+        content: msg.content,
+      }));
+
+      const syncedExtractedPayload =
+        pendingData.extracted_data && typeof pendingData.extracted_data === "object"
+          ? pendingData.extracted_data
+          : extractedFields.length > 0
+            ? {
+                extracted_fields: extractedFields.map((f) => ({
+                  field_path: f.field_path,
+                  value: f.value,
+                  document_type: f.document_type || "OTHER",
+                  page: f.page || 1,
+                  source_text: f.source_text || "",
+                  confidence: f.confidence || 0.95,
+                })),
+              }
+            : undefined;
+
+      const ragContext =
+        pendingData.rag_context && typeof pendingData.rag_context === "object"
+          ? (pendingData.rag_context as Record<string, unknown>)
+          : undefined;
+      const orchestratorReasoning =
+        typeof pendingData.reasoning === "string" ? pendingData.reasoning : undefined;
+
       setMessages((previous) => [
         ...previous,
         {
           role: "assistant",
           agent: "Auditor Agent",
-          content: selectedPromptKey
-            ? `⏳ Auditor Agent — Synchronization Gate ready (${ragNote}${extractionWarningNote}). Auditing with "${selectedPromptKey}"...`
-            : `⏳ Auditor Agent — Synchronization Gate ready (${ragNote}${extractionWarningNote}). Auditing document...`,
+          content: `⏳ Auditor Agent — Confirmed! Auditing as ${confirmed.loan_type} (${confirmed.transaction_type}) with "${confirmed.selected_prompt_key}" and ${confirmed.selected_checklists.length} selected checklist item(s)...`,
         },
       ]);
-
-      const resolvedLoanType =
-        typeof routeOutput.detected_loan_type === "string"
-          ? routeOutput.detected_loan_type
-          : knownLoanType;
-      const resolvedTxType =
-        typeof routeOutput.detected_transaction_type === "string"
-          ? routeOutput.detected_transaction_type
-          : knownTransactionType;
 
       const auditorResponse = (await sendChatMessage(
         requestText,
@@ -952,11 +1119,16 @@ export default function useChat() {
         "auditor",
         {
           ...(syncedExtractedPayload ? { extracted_data: syncedExtractedPayload } : {}),
-          ...(selectedPromptKey ? { selected_prompt_key: selectedPromptKey } : {}),
-          ...(resolvedLoanType ? { detected_loan_type: resolvedLoanType, known_loan_type: resolvedLoanType } : {}),
-          ...(resolvedTxType ? { detected_transaction_type: resolvedTxType, known_transaction_type: resolvedTxType } : {}),
+          selected_prompt_key: confirmed.selected_prompt_key,
+          ...(confirmed.prompt_text ? { audit_prompt_text: confirmed.prompt_text } : {}),
+          ...(confirmed.is_custom_prompt ? { custom_audit_prompt: true } : {}),
+          detected_loan_type: confirmed.loan_type,
+          known_loan_type: confirmed.loan_type,
+          detected_transaction_type: confirmed.transaction_type,
+          known_transaction_type: confirmed.transaction_type,
           ...(orchestratorReasoning ? { orchestrator_reasoning: orchestratorReasoning } : {}),
           ...(ragContext ? { rag_context: ragContext } : {}),
+          selected_checklists: confirmed.selected_checklists,
         },
         convId
       )) as ChatApiResponse;
@@ -981,19 +1153,19 @@ export default function useChat() {
         selected_prompt_key:
           typeof auditOutput.selected_prompt_key === "string"
             ? auditOutput.selected_prompt_key
-            : selectedPromptKey,
+            : confirmed.selected_prompt_key,
         selected_prompt_label:
           typeof auditOutput.selected_prompt_label === "string"
             ? auditOutput.selected_prompt_label
-            : undefined,
+            : confirmed.prompt_label,
         loan_type:
           typeof auditOutput.loan_type === "string"
             ? auditOutput.loan_type
-            : detectedLoanType,
+            : confirmed.loan_type,
         transaction_type:
           typeof auditOutput.transaction_type === "string"
             ? auditOutput.transaction_type
-            : detectedTxType,
+            : confirmed.transaction_type,
         orchestrator_reasoning:
           typeof auditOutput.orchestrator_reasoning === "string"
             ? auditOutput.orchestrator_reasoning
@@ -1066,7 +1238,7 @@ export default function useChat() {
           {},
       });
 
-      replacePending("Auditor Agent", {
+      replacePendingAuditor({
         role: "assistant",
         agent: auditorResponse.agent_name || "Auditor Agent",
         content: getResponseContent(auditorResponse),
@@ -1078,7 +1250,7 @@ export default function useChat() {
         console.warn("Could not refresh extracted data:", refreshErr);
       }
     } catch (error: unknown) {
-      console.error("AUDIT WORKFLOW ERROR:", error);
+      console.error("AUDIT CONFIRMATION ERROR:", error);
       setMessages((previous) => [
         ...previous,
         {
@@ -1098,5 +1270,7 @@ export default function useChat() {
     loading,
     sendMessage,
     runAuditWorkflow,
+    confirmAndRunAudit,
+    cancelAuditConfirmation,
   };
 }

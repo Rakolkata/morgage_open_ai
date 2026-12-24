@@ -19,6 +19,11 @@ import AuditDocxPreview, {
   formatRiskLabel,
   getRiskBadgeClasses,
 } from "./AuditDocxPreview";
+import AuditConfirmationCard, {
+  type AuditConfirmationData,
+  type ChecklistOption,
+} from "./AuditConfirmationCard";
+import type { AuditorPromptOption } from "../../context/ChatContext";
 
 // ------------------------------------
 // Types
@@ -49,6 +54,20 @@ interface ChatMessageProps {
   };
   onRunAudit?: () => void;
   onClarifyLoanType?: (loanType: string) => void;
+  onConfirmAudit?: (
+    pendingData: Record<string, unknown>,
+    confirmed: {
+      loan_type: string;
+      transaction_type: string;
+      selected_prompt_key: string;
+      prompt_label?: string;
+      prompt_text: string;
+      selected_checklists: ChecklistOption[];
+      is_custom_prompt: boolean;
+    }
+  ) => void;
+  onCancelAudit?: () => void;
+  auditorPrompts?: AuditorPromptOption[];
   isAuditing?: boolean;
 }
 
@@ -446,7 +465,20 @@ function getStructuredResponse(content: string) {
     (normalizedResult.missing_fields?.length ?? 0) > 0 ||
     (normalizedResult.warnings?.length ?? 0) > 0;
 
+  const isAuditConfirmation =
+    output?.mode === "audit_confirmation" ||
+    parsed?.mode === "audit_confirmation";
+
+  const auditConfirmation: AuditConfirmationData | null = isAuditConfirmation
+    ? ({
+        ...(parsed || {}),
+        ...(output || {}),
+        mode: "audit_confirmation",
+      } as AuditConfirmationData)
+    : null;
+
   const isAuditRouting =
+    !isAuditConfirmation &&
     Boolean(output?.selected_prompt_key) &&
     !Array.isArray(output?.rows) &&
     !Array.isArray(output?.findings) &&
@@ -457,6 +489,7 @@ function getStructuredResponse(content: string) {
   const isDocumentQa =
     !hasPlan &&
     !isAuditRouting &&
+    !isAuditConfirmation &&
     (output?.mode === "document_qa" || parsed?.mode === "document_qa");
 
   const qaAnswer = isDocumentQa
@@ -494,6 +527,7 @@ function getStructuredResponse(content: string) {
 
   const isAudit =
     !isAuditRouting &&
+    !isAuditConfirmation &&
     (Array.isArray(output?.rows) ||
       Array.isArray(parsed?.rows) ||
       Boolean(output?.findings) ||
@@ -629,7 +663,7 @@ function getStructuredResponse(content: string) {
     }
     : null;
 
-  if (!hasPlan && !hasResult && !isAudit && !isAuditRouting && !qaAnswer && !loanClarification) {
+  if (!hasPlan && !hasResult && !isAudit && !isAuditRouting && !qaAnswer && !loanClarification && !auditConfirmation) {
     return null;
   }
 
@@ -644,6 +678,7 @@ function getStructuredResponse(content: string) {
     auditRouting,
     qaAnswer,
     loanClarification,
+    auditConfirmation,
   };
 }
 
@@ -655,6 +690,9 @@ export default function ChatMessage({
   message,
   onRunAudit,
   onClarifyLoanType,
+  onConfirmAudit,
+  onCancelAudit,
+  auditorPrompts = [],
   isAuditing,
 }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
@@ -673,6 +711,7 @@ export default function ChatMessage({
   const auditRouting = structured?.auditRouting;
   const qaAnswer = structured?.qaAnswer;
   const loanClarification = structured?.loanClarification;
+  const auditConfirmation = structured?.auditConfirmation;
 
   const extractedFields: ExtractedField[] =
     result?.extracted_fields ?? [];
@@ -871,7 +910,7 @@ export default function ChatMessage({
                         <p>
                           <strong>Overall Risk:</strong>{" "}
                           <span
-                            className={`inline-flex items-center rounded border px-1.5 py-0.5 text-xs font-bold ${getRiskBadgeClasses(
+                            className={`risk-badge ${getRiskBadgeClasses(
                               audit.overall_risk_level,
                               audit.overall_risk_score
                             )}`}
@@ -989,6 +1028,22 @@ export default function ChatMessage({
                     );
                   })()}
                 </div>
+              )}
+
+              {/* HUMAN-IN-THE-LOOP AUDIT CONFIRMATION GATE */}
+              {auditConfirmation && (
+                <AuditConfirmationCard
+                  data={auditConfirmation}
+                  auditorPrompts={auditorPrompts}
+                  isAuditing={isAuditing}
+                  onConfirm={(confirmed) =>
+                    onConfirmAudit?.(
+                      auditConfirmation as unknown as Record<string, unknown>,
+                      confirmed
+                    )
+                  }
+                  onCancel={() => onCancelAudit?.()}
+                />
               )}
 
               {/* LOAN TYPE CLARIFICATION / MANUAL REVIEW GATE */}

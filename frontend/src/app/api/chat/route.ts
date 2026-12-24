@@ -879,6 +879,15 @@ export async function POST(request: NextRequest) {
         undefined;
 
       const dbPrompts = await loadAuditorPromptsFromDb();
+      let allPcChecklistsJson: string | undefined = undefined;
+      try {
+        const allChecklists = await loadPcChecklistsFromDb();
+        if (allChecklists.length > 0) {
+          allPcChecklistsJson = JSON.stringify(allChecklists);
+        }
+      } catch (checklistErr) {
+        console.warn("Could not load pc_checklists for audit_orchestrator:", checklistErr);
+      }
 
       const routeResponse = await callFastAPI(
         "audit_orchestrator",
@@ -891,6 +900,7 @@ export async function POST(request: NextRequest) {
           auditor_prompts: JSON.stringify(dbPrompts),
           known_loan_type: knownLoanType,
           known_transaction_type: knownTransactionType,
+          pc_checklists: allPcChecklistsJson,
         }
       );
 
@@ -1041,12 +1051,48 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      // Load PC Checklists from PostgreSQL to forward to Python backend (zero DB access on backend)
+      // Load PC Checklists from human-confirmed selection if provided, else fall back to full PostgreSQL table
       let pcChecklistsJson: string | undefined = undefined;
+      let selectedChecklistsJson: string | undefined = undefined;
       try {
-        const pcChecklists = await loadPcChecklistsFromDb();
-        if (pcChecklists.length > 0) {
-          pcChecklistsJson = JSON.stringify(pcChecklists);
+        const incomingChecklists =
+          Array.isArray(body.selected_checklists)
+            ? body.selected_checklists
+            : Array.isArray(body.extra_data?.selected_checklists)
+              ? body.extra_data.selected_checklists
+              : null;
+
+        if (incomingChecklists !== null) {
+          if (incomingChecklists.length === 0) {
+            selectedChecklistsJson = "[]";
+          } else if (typeof incomingChecklists[0] === "string") {
+            const ids = incomingChecklists.filter((x: unknown): x is string => typeof x === "string" && x.trim() !== "");
+            const matchedRows = await prisma.pc_checklists.findMany({
+              where: { id: { in: ids } },
+              orderBy: [{ sheet_name: "asc" }, { item_no: "asc" }],
+            });
+            selectedChecklistsJson = JSON.stringify(
+              matchedRows.map((row) => ({
+                id: row.id,
+                sheet_name: row.sheet_name,
+                item_no: row.item_no,
+                section: row.section,
+                checklist_item: row.checklist_item,
+                risk_level: row.risk_level,
+                risk_score: row.risk_score,
+                defect_code: row.defect_code,
+                keywords: Array.isArray(row.keywords) ? row.keywords : [],
+              }))
+            );
+          } else {
+            selectedChecklistsJson = JSON.stringify(incomingChecklists);
+          }
+          pcChecklistsJson = selectedChecklistsJson;
+        } else {
+          const pcChecklists = await loadPcChecklistsFromDb();
+          if (pcChecklists.length > 0) {
+            pcChecklistsJson = JSON.stringify(pcChecklists);
+          }
         }
       } catch (checklistErr) {
         console.warn("Could not load pc_checklists from database:", checklistErr);
@@ -1096,6 +1142,7 @@ export async function POST(request: NextRequest) {
           auditor_prompts: allDbPromptsJson,
           rag_context: ragContext ? JSON.stringify(ragContext) : undefined,
           pc_checklists: pcChecklistsJson,
+          selected_checklists: selectedChecklistsJson,
         }
       );
 

@@ -24,12 +24,12 @@ export const LOAN_SUMMARY_TABLE_ROWS: Array<
 export function getRiskBadgeClasses(riskLevel?: string | null, riskScore?: number | null): string {
   const lvl = String(riskLevel || "").trim().toLowerCase();
   if (lvl === "high" || riskScore === 3) {
-    return "bg-red-100 text-red-800 border-red-300";
+    return "risk-badge-high";
   }
   if (lvl === "low" || riskScore === 1) {
-    return "bg-emerald-100 text-emerald-800 border-emerald-300";
+    return "risk-badge-low";
   }
-  return "bg-amber-100 text-amber-800 border-amber-300";
+  return "risk-badge-moderate";
 }
 
 export function formatRiskLabel(
@@ -148,29 +148,23 @@ export default function AuditDocxPreview({
   }
 
   return (
-    <div className="mt-3 rounded-lg border border-slate-300 bg-white p-4 shadow-sm space-y-4">
-      <div className="text-center">
-        <h4 className="text-base font-bold" style={{ color: "#1F4E78" }}>
-          Individual Loan Summary (AUDIT)
-        </h4>
-      </div>
+    <div className="docx-preview-card">
+      <h4 className="docx-preview-title">
+        Individual Loan Summary (AUDIT)
+      </h4>
 
       {hasLoanSummary && loanSummary && (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-xs text-slate-800">
+        <div className="docx-preview-table-wrap">
+          <table className="docx-preview-table">
             <tbody>
               {LOAN_SUMMARY_TABLE_ROWS.map(([[leftLabel, leftKey], [rightLabel, rightKey]], idx) => (
                 <tr key={idx}>
-                  <td className="border border-slate-400 bg-slate-50 px-2 py-1 font-medium w-[22%]">
-                    {leftLabel}
-                  </td>
-                  <td className="border border-slate-400 px-2 py-1 w-[28%]">
+                  <td className="docx-preview-label">{leftLabel}</td>
+                  <td className="docx-preview-value">
                     {loanSummary[leftKey] || "—"}
                   </td>
-                  <td className="border border-slate-400 bg-slate-50 px-2 py-1 font-medium w-[22%]">
-                    {rightLabel}
-                  </td>
-                  <td className="border border-slate-400 px-2 py-1 w-[28%]">
+                  <td className="docx-preview-label">{rightLabel}</td>
+                  <td className="docx-preview-value">
                     {loanSummary[rightKey] || "—"}
                   </td>
                 </tr>
@@ -180,11 +174,11 @@ export default function AuditDocxPreview({
         </div>
       )}
 
-      <div className="space-y-3 pt-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h5 className="text-sm font-bold text-slate-900">Quality Control Results</h5>
+      <div>
+        <div className="docx-preview-qc-header">
+          <h5 className="docx-preview-qc-title">Quality Control Results</h5>
           <span
-            className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-bold ${getRiskBadgeClasses(
+            className={`risk-badge ${getRiskBadgeClasses(
               overallRiskLevel,
               overallRiskScore
             )}`}
@@ -194,7 +188,7 @@ export default function AuditDocxPreview({
         </div>
 
         {qcRows.length > 0 ? (
-          <div className="space-y-4">
+          <div className="docx-preview-findings" style={{ marginTop: 12 }}>
             {qcRows.map((row, idx) => {
               const rawArea =
                 (columns.length > 0 ? String(row?.[columns[0]] ?? "").trim() : "") ||
@@ -219,21 +213,21 @@ export default function AuditDocxPreview({
               const matchedId = String(row?._matched_checklist_id ?? "").trim();
 
               return (
-                <div key={idx} className="space-y-1 border-b border-slate-200 pb-3 last:border-b-0 last:pb-0">
-                  <p className="text-sm font-bold text-slate-900">{title}</p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-bold ${badgeCls}`}>
+                <div key={idx} className="docx-preview-finding">
+                  <p className="docx-preview-finding-title">{title}</p>
+                  <div className="docx-preview-finding-meta">
+                    <span className={`risk-badge ${badgeCls}`}>
                       {riskLbl}
                     </span>
                     {matchedId && (
-                      <span className="text-[11px] text-slate-500">
+                      <span className="docx-preview-checklist-ref">
                         Checklist ref: {matchedSheet ? `${matchedSheet} · ` : ""}
                         {matchedId}
                       </span>
                     )}
                   </div>
-                  <p className="text-xs leading-5 text-slate-800">{narrative}</p>
-                  <p className="text-xs leading-5 text-slate-900">
+                  <p className="docx-preview-narrative">{narrative}</p>
+                  <p className="docx-preview-summary">
                     <strong>Finding Summary: </strong>
                     {findingSummary}
                   </p>
@@ -242,10 +236,12 @@ export default function AuditDocxPreview({
             })}
           </div>
         ) : (
-          <div className="space-y-1 text-xs text-slate-700">
-            <p>No quality control exceptions were identified during this audit.</p>
+          <div style={{ marginTop: 10 }}>
+            <p className="docx-preview-narrative">
+              No quality control exceptions were identified during this audit.
+            </p>
             {summaryText && (
-              <p>
+              <p className="docx-preview-summary" style={{ marginTop: 6 }}>
                 <strong>Finding Summary: </strong>
                 {summaryText}
               </p>
